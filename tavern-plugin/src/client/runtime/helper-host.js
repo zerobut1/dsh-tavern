@@ -39,9 +39,16 @@
             // Card scripts own this DOM subtree. Keep React's message tree separate
             // so innerHTML replacement cannot detach nodes React still reconciles.
             const node = options.node, native = options.native;
-            const text = node.ownerDocument.createElement("div");
+            const document = node.ownerDocument;
+            const text = document.createElement("div");
             text.className = "mes_text";
-            text.textContent = String(options.source || "");
+            // Scripts read the original message from .mes_text. Keep that text, but
+            // do not show the raw card source once a script mounts its own UI.
+            const source = document.createElement("span");
+            source.hidden = true;
+            source.setAttribute("data-dsh-legacy-source", "");
+            source.textContent = String(options.source || "");
+            text.appendChild(source);
             node.appendChild(text);
             const initial = text.textContent;
             // Source differs from display after macro/regex processing too.
@@ -49,13 +56,28 @@
             node.hidden = true;
             native.hidden = false;
             text.style.whiteSpace = "pre-wrap";
-            const Observer = options.MutationObserver || node.ownerDocument.defaultView.MutationObserver;
+            const Observer = options.MutationObserver || document.defaultView.MutationObserver;
+            let applying = false;
+            function scriptEdited() {
+                if (text.textContent !== initial) return true;
+                for (const child of text.childNodes) if (child !== source) return true;
+                return false;
+            }
             const observer = new Observer(function () {
-                const replaced = text.childElementCount > 0 || text.textContent !== initial;
-                node.hidden = !replaced;
-                native.hidden = replaced;
+                if (applying) return;
+                applying = true;
+                try {
+                    let extraElement = false;
+                    for (const child of text.childNodes) {
+                        if (child.nodeType === 1 && child !== source) extraElement = true;
+                    }
+                    const replaced = scriptEdited();
+                    node.hidden = !replaced;
+                    native.hidden = replaced;
+                    if (source.isConnected && source.hidden !== extraElement) source.hidden = extraElement;
+                } finally { applying = false; }
             });
-            observer.observe(text, { childList: true, subtree: true, characterData: true });
+            observer.observe(text, { childList: true, subtree: true, characterData: true, attributes: true });
             return function () { observer.disconnect(); text.remove(); native.hidden = false; };
         }
 
@@ -77,7 +99,11 @@
             const view = layer.ownerDocument.defaultView;
             const Observer = options.MutationObserver || view.MutationObserver;
             let takenOver = false, disposed = false;
-            layer.hidden = true;
+            // Keep the copy measurable for scripts that skip display:none text.
+            // It stays invisible and inert until a script edits its DOM.
+            layer.hidden = false;
+            layer.setAttribute("data-dsh-script-pending", "");
+            layer.setAttribute("inert", "");
             native.hidden = false;
             const slots = "[data-dsh-script-media]";
             const controls = new Map();
@@ -103,7 +129,8 @@
                 if (disposed) return;
                 if (!takenOver) {
                     takenOver = true;
-                    layer.hidden = false;
+                    layer.removeAttribute("data-dsh-script-pending");
+                    layer.removeAttribute("inert");
                     native.hidden = true;
                     syncControls();
                 }
@@ -173,6 +200,8 @@
                 placeMedia();
                 layer.replaceChildren();
                 layer.hidden = true;
+                layer.removeAttribute("data-dsh-script-pending");
+                layer.removeAttribute("inert");
                 native.hidden = false;
             };
         }
@@ -204,6 +233,50 @@
 			}
 			const ownsChatRoot = chatRoot && typeof chatRoot.tavernCompatibilityOwners === 'number';
 			if (ownsChatRoot) chatRoot.tavernCompatibilityOwners++;
+			// Opening scripts mount with document.querySelectorAll('#chat .mes').
+			// The greeting stays in the story floor; moving it under this #chat
+			// would pull the floor's UI out of the transcript. Answer that one
+			// selector from the in-flow .mes nodes instead.
+			let releaseChatMesBridge = function () {};
+			const chatDocument = host.document;
+			if (chatDocument && typeof chatDocument.querySelectorAll === 'function') {
+				const currentQuery = chatDocument.querySelectorAll;
+				if (currentQuery.tavernChatMesBridge) {
+					currentQuery.tavernChatMesBridge.owners++;
+					releaseChatMesBridge = function () {
+						const wrapped = chatDocument.querySelectorAll;
+						const bridge = wrapped && wrapped.tavernChatMesBridge;
+						if (!bridge || --bridge.owners > 0) return;
+						if (chatDocument.querySelectorAll === wrapped) chatDocument.querySelectorAll = bridge.original;
+					};
+				} else {
+					const originalQuery = currentQuery;
+					function querySelectorAll(selector) {
+						const found = originalQuery.call(this, selector);
+						if (selector !== '#chat .mes') return found;
+						let extra;
+						try { extra = originalQuery.call(this, '.mes[mesid]'); } catch (_) { return found; }
+						if (!extra || !extra.length) return found;
+						const seen = new Set();
+						const merged = [];
+						for (const node of found) { seen.add(node); merged.push(node); }
+						for (const node of extra) {
+							if (seen.has(node)) continue;
+							seen.add(node);
+							merged.push(node);
+						}
+						return merged.length === found.length ? found : merged;
+					}
+					querySelectorAll.tavernChatMesBridge = { owners: 1, original: originalQuery };
+					chatDocument.querySelectorAll = querySelectorAll;
+					releaseChatMesBridge = function () {
+						const wrapped = chatDocument.querySelectorAll;
+						const bridge = wrapped && wrapped.tavernChatMesBridge;
+						if (!bridge || --bridge.owners > 0) return;
+						if (chatDocument.querySelectorAll === wrapped) chatDocument.querySelectorAll = bridge.original;
+					};
+				}
+			}
 			// Legacy sorting scripts address the parent document in trusted mode.
 			// This hidden select accepts their UI events only; it has no host listeners.
 			let sortControl = host.document && host.document.getElementById('world_info_sort_order');
@@ -261,6 +334,7 @@
 				released = true;
 				if (ownsSortControl && --sortControl.tavernCompatibilityOwners === 0) sortControl.remove();
 				if (ownsChatRoot && --chatRoot.tavernCompatibilityOwners === 0) chatRoot.remove();
+				releaseChatMesBridge();
 				for (const binding of bindings) {
 					binding.active = false;
 					if (Object.getOwnPropertyDescriptor(host, binding.name)?.get !== binding.get) continue;
