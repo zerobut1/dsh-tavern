@@ -55,7 +55,7 @@ export function createOpeningPreparation({ readCard, worldBooks, generate, gener
   function runtimeContext(draft) {
     const character = copy(draft.projectCardImages ? draft.projectCardImages(draft.card) : draft.card)
     return { ...projectTavernHelperContext(draft.chat), worldbook: draft.document ? projectTavernHelperWorldbook(inspectWorldBookDocument(draft.document)) : null,
-      characterName: draft.card.name, playerName: draft.userName, character,
+      characterName: draft.card.name, playerName: draft.userName, character, worldbookNames: copy(draft.worldbookNames),
       globalVariables: copy(draft.globalVariables || {}), characterVariables: copy(draft.characterVariables || {}),
       extensionSettings: copy(draft.extensionSettings), regexScripts: copy(draft.regexScripts || { global: [], character: [] }) }
   }
@@ -97,6 +97,7 @@ export function createOpeningPreparation({ readCard, worldBooks, generate, gener
     draft.presetSnapshot = settings.sourceChat ? copy(settings.sourceChat.runtimePresetSnapshot || null) : undefined
     draft.sourceLifecycleRevision = Number(settings.sourceChat?.tavernHelperLifecycleRevision) || 0
     draft.card = copy(card)
+    draft.worldbookNames = worldBooks.names ? await worldBooks.names() : []
     draft.userName = settings.userName || settings.sourceChat?.macroState?.userName || '你'
     const swipes = draft.openings.map(opening => opening.text)
     draft.chat = { id: draft.id, cardPath, mode: 'story', mvu: { enabled: settings.runtime === true }, _storageRevision: 0,
@@ -267,7 +268,36 @@ export function createOpeningPreparation({ readCard, worldBooks, generate, gener
         return { updated: true, context: runtimeContext(draft) }
       }
       if (!draft.runtimeEnabled) throw new Error('准备页脚本运行时未初始化')
+      if (method === 'createTavernHelperWorldbook') {
+        const created = await worldBooks.create(args.name)
+        draft.worldbookNames = await worldBooks.names()
+        return { created, names: draft.worldbookNames }
+      }
       if (method === 'loadTavernWorldInfo') return { worldInfo: exportSillyTavernWorldBook(draft.document) }
+      if (['getTavernHelperWorldbook', 'replaceTavernHelperWorldbook', 'patchTavernHelperWorldbook'].includes(method)
+          && args.name && args.name !== 'current' && args.name !== draft.worldBookView?.displayName) {
+        const record = await worldBooks.named(args.name)
+        if (method === 'getTavernHelperWorldbook') {
+          const book = projectTavernHelperWorldbook(record.view)
+          const version = tavernHelperWorldbookVersion(book.entries)
+          return { worldbook: args.knownVersion === version ? { name: book.name, version, unchanged: true } : { ...book, version } }
+        }
+        const patching = method === 'patchTavernHelperWorldbook'
+        let before
+        const result = await worldBooks.update(record.source, view => {
+          before = projectTavernHelperWorldbook(view).entries
+          if (patching ? tavernHelperWorldbookVersion(before) !== args.patch?.version
+              : args.expectedEntries !== undefined && JSON.stringify(before) !== JSON.stringify(args.expectedEntries)) {
+            throw new Error('世界书已被其他操作修改，请重新读取后重试')
+          }
+          const entries = patching ? patchTavernHelperWorldbookEntries(before, args.patch) : args.entries
+          return { operations: replaceTavernHelperWorldbookOperations(view, entries) }
+        })
+        const book = projectTavernHelperWorldbook(result.view)
+        const version = tavernHelperWorldbookVersion(book.entries)
+        return { updated: version !== tavernHelperWorldbookVersion(before), worldbook: patching
+          ? { name: book.name, version, ...tavernHelperWorldbookChanges(before, book.entries) } : book }
+      }
       if (method === 'getTavernHelperWorldbook') {
         const worldbook = draft.document ? projectTavernHelperWorldbook(inspectWorldBookDocument(draft.document)) : null
         if (!worldbook) return { worldbook }

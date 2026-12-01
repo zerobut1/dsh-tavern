@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { createOpeningPreparation } from '../tavern-plugin/lib/domain/opening-preparation.js'
 import { createWorldBookLibrary } from '../tavern-plugin/lib/domain/worldbook-library.js'
 
 function clone(value) { return JSON.parse(JSON.stringify(value)) }
@@ -176,3 +177,38 @@ for (const source of [{ kind: 'standalone', path: 'worldbooks/王都.json' }, { 
     assert.ok((await library.get(source)).view.entries.some(entry => entry.content === '丙'))
   })
 }
+
+test('按名称创建独立世界书，并发或重名不覆盖、不改变绑定或全局启用', async () => {
+  const { library, files, bindings, cards } = harness()
+  const before = clone([...cards])
+  assert.deepEqual(await Promise.all([library.create('开局人物'), library.create('开局人物')]), [true, false])
+  assert.deepEqual(await library.names(), ['王都', '开局人物'])
+  const record = await library.named('开局人物')
+  assert.equal(record.source.path, 'worldbooks/开局人物.json')
+  await library.update(record.source, { operations: [{ op: 'add', entry: { content: '保留的设定' } }] })
+  assert.equal(await library.create('开局人物'), false)
+  assert.equal((await library.named('开局人物')).view.entries[0].content, '保留的设定')
+  assert.equal((await library.get(record.source)).globalEnabled, false)
+  assert.equal(bindings.size, 0)
+  assert.deepEqual([...cards], before)
+  for (const name of ['../覆盖', '路径/越界', '坏\\名称']) await assert.rejects(library.create(name))
+  assert.equal(await library.create(''), false)
+  assert.equal(files.size, 2)
+})
+
+test('准备页对独立世界书的增量写入检查版本，保留主书与并发写入', async t => {
+  const { library, cards } = harness()
+  const card = cards.get('cards/命运.json')
+  const preparation = createOpeningPreparation({ readCard: async () => card, worldBooks: library })
+  t.after(() => preparation.dispose())
+  const draft = await preparation.create('cards/命运.json', { runtime: true })
+  const call = (method, args) => preparation.callRuntime(draft.id, method, args)
+  const { worldbook } = await call('getTavernHelperWorldbook', { name: '王都' })
+  const patch = { version: worldbook.version, upserts: [{ ...worldbook.entries[0], content: '新城门' }] }
+  const write = () => call('patchTavernHelperWorldbook', { name: '王都', patch })
+  const outcomes = await Promise.allSettled([write(), write()])
+  assert.equal(outcomes.filter(item => item.status === 'fulfilled').length, 1)
+  assert.match(outcomes.find(item => item.status === 'rejected').reason.message, /重新读取/)
+  assert.equal((await library.named('王都')).view.entries[0].content, '新城门')
+  assert.equal((await call('getTavernHelperWorldbook', { name: 'current' })).worldbook.entries[0].content, '钟楼只在午夜开放。')
+})
