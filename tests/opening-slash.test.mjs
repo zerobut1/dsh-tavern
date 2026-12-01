@@ -31,3 +31,20 @@ test('pre-game sys/cut/trigger removes only the wizard and carries MVU into the 
     assert.deepEqual(service.resolve(draft.id,h.card.path,'primary'),before)
   }
 })
+
+test('各备选开场的变量读写隔离，交接使用所选开场的最新数据', async t => {
+  const card = { path: 'card.json', name: '测试角色', first_mes: '开场', alternate_greetings: ['造人'] }
+  const service = createOpeningPreparation({ readCard: async () => card, worldBooks: { bound: async () => null } })
+  t.after(() => service.dispose())
+  const draft = await service.create(card.path, { runtime: true })
+  const defaults = { stat_data: { 境界: '凡人' }, schema: {} }
+  await service.callRuntime(draft.id, 'updateTavernHelperVariables', { variables: defaults, option: { type: 'message', message_id: 0 } })
+  const selected = await service.callRuntime(draft.id, 'getTavernHelperContext', { openingId: 'alternate:0' })
+  assert.equal(selected.context.messages[0].swipe_id, 1)
+  const chosen = { stat_data: { 境界: '练气一层' }, schema: {} }
+  await service.callRuntime(draft.id, 'updateTavernHelperVariables', { variables: chosen, option: { type: 'message', message_id: 0 } })
+  assert.deepEqual(service.resolve(draft.id, card.path, 'alternate:0').messageVariables, chosen)
+  assert.deepEqual(service.resolve(draft.id, card.path, 'primary').messageVariables, defaults)
+  const reopened = await service.callRuntime(draft.id, 'getTavernHelperContext', { openingId: 'alternate:0' })
+  assert.deepEqual(reopened.context.messages[0].variables, chosen)
+})

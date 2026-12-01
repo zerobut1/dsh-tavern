@@ -350,7 +350,7 @@
 			const helperTurn = Math.max(0, Number(input && input.turn) || 0);
 			// preview companions share only their owner-issued storage grant
 			const preparationRuntime = input && input.openingPreview && input.openingPreview.runtime
-				? buildTavernHelperScriptParts({ token: input.token, context: input.openingPreview.runtime.context, scripts: input.openingPreview.runtime.scripts, frameStorage: input.frameStorage, previewScope: true }) : null;
+				? buildTavernHelperScriptParts({ token: input.token, context: input.openingPreview.runtime.context, scripts: input.openingPreview.runtime.scripts, frameStorage: input.frameStorage, previewScope: true, previewOpeningId: input.openingPreview.openingIds?.[input.openingPreview.selectedIndex] }) : null;
 			// P1-5: a plain message floor whose markup is static (no <script>, inline handler,
 			// Vue template or Tailwind utility class) never evaluates the ~860KB vendor runtime.
 			// Opening previews and preparation runtimes keep the full dependency set.

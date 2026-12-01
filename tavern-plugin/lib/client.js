@@ -34373,7 +34373,7 @@ function installTavernEmbeddedImages(token, pattern) {
 			const helperTurn = Math.max(0, Number(input && input.turn) || 0);
 			// preview companions share only their owner-issued storage grant
 			const preparationRuntime = input && input.openingPreview && input.openingPreview.runtime
-				? buildTavernHelperScriptParts({ token: input.token, context: input.openingPreview.runtime.context, scripts: input.openingPreview.runtime.scripts, frameStorage: input.frameStorage, previewScope: true }) : null;
+				? buildTavernHelperScriptParts({ token: input.token, context: input.openingPreview.runtime.context, scripts: input.openingPreview.runtime.scripts, frameStorage: input.frameStorage, previewScope: true, previewOpeningId: input.openingPreview.openingIds?.[input.openingPreview.selectedIndex] }) : null;
 			// P1-5: a plain message floor whose markup is static (no <script>, inline handler,
 			// Vue template or Tailwind utility class) never evaluates the ~860KB vendor runtime.
 			// Opening previews and preparation runtimes keep the full dependency set.
@@ -36163,7 +36163,8 @@ function bindTavernFontZoom(node, win) {
 			modules.installCompatibilityApi({window, context: () => state, request: call, installPromptApi: modules.installPromptApi});
 			const ready = Promise.all([
 				import(new URL("/api/dsh-tavern/vendor/runtime-assets/zod/index.mjs",document.baseURI).href),
-				import(new URL("/api/dsh-tavern/vendor/runtime-assets/yaml/index.mjs",document.baseURI).href)
+				import(new URL("/api/dsh-tavern/vendor/runtime-assets/yaml/index.mjs",document.baseURI).href),
+                metadata.previewOpeningId ? call("getTavernHelperContext", { openingId: metadata.previewOpeningId }) : null
 			]).then(function (modules) { window.z = modules[0]; window.YAML = modules[1]; return true; });
 			window.__dshTavernHelperReady = ready;
 			void ready.catch(function (error) {
@@ -36871,6 +36872,7 @@ function bindTavernFontZoom(node, win) {
 				: (input && input.script ? [input.script] : []);
 			const metadata = {
 				token: String(input && input.token || ""),
+                previewOpeningId: input && input.previewOpeningId || "",
 				officialMvu: scripts.some(function (script) { return script && script.system === "official-mvu"; }),
 				scripts: scripts.map(function (script) {
 					return {
