@@ -46,9 +46,10 @@ test('pnpm uses the selected host and its peer graph without writing workspace p
   const deps = await installPluginDependencies({ ...f, host: 'desktop', env: { DSH_DESKTOP_DSH_BOOTSTRAP: f.bootstrap },
     run(command, args, options) {
       assert.equal(command, 'pnpm')
-      assert.deepEqual(args.slice(0, -1), ['install', '--lockfile=false', '--no-ignore-pnpmfile', '--global-pnpmfile'])
+      assert.deepEqual(args.slice(0, -1), ['install', '--lockfile=false', '--no-ignore-pnpmfile'])
       assert.equal(options.cwd, f.pluginDirectory)
-      hook = args.at(-1)
+      assert.ok(args.at(-1).startsWith('--config.global-pnpmfile='))
+      hook = args.at(-1).slice('--config.global-pnpmfile='.length)
       const require = createRequire(import.meta.url)
       const config = require(hook).hooks.updateConfig({ autoInstallPeers: false, overrides: { keep: '1.0.0' } })
       assert.equal(config.overrides['@deepseek-ai/dsh-agent'], `link:${realpathSync(f.packages['@deepseek-ai/dsh-agent']).replaceAll('\\', '/')}`)
@@ -67,7 +68,7 @@ test('pnpm fails once without touching workspace or leaving the hook behind', as
   const failure = Object.assign(new Error('unrelated pnpm open failed'), { code: 'UNKNOWN', errno: -4094 })
   let hook, calls = 0
   await assert.rejects(installPluginDependencies({ ...f, host: 'desktop', env: { DSH_DESKTOP_DSH_BOOTSTRAP: f.bootstrap },
-    run(command, args) { calls++; hook = args.at(-1); throw failure },
+    run(command, args) { calls++; hook = args.at(-1).replace(/^--config\.global-pnpmfile=/, ''); throw failure },
   }), error => error === failure)
   assert.equal(calls, 1)
   assert.equal(existsSync(hook), false)

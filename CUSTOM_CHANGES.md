@@ -26,7 +26,8 @@
 
 ### 01. 项目环境、Windows 测试适配与固定同步单元检查
 
-- 固定 `packageManager` 为 `pnpm@11.25.0`，忽略 `.kimix_cache`，`pnpm-workspace.yaml` 禁用 `koffi` 构建。
+- 固定根目录、[tavern-plugin/package.json](tavern-plugin/package.json) 及生成 Profile 的 `packageManager` 为 `pnpm@11.25.0`，忽略 `.kimix_cache`，`pnpm-workspace.yaml` 禁用 `koffi` 构建。
+- 插件依赖安装改用 `--config.global-pnpmfile=<hook>`（[plugin-dependencies.mjs](bin/plugin-dependencies.mjs)），兼容全局安装了 pnpm v12 的环境。
 - Windows 下宿主补丁专用测试按 `basename` 识别；固定单元入口在根项目锁定 `@deepseek-ai/*` 单元依赖并通过 `project-unit-preload.mjs` 禁止回退到项目外安装目录。
 - 将 `card-opening-previews.test.mjs` 中的 3 个 Playwright 浏览器用例拆入 `card-opening-previews-browser.test.mjs`（全量测试仍运行，不删上游用例），确保固定同步入口无浏览器纯单元运行。
 - 每次 rebase 后完整执行 `node bin/test-custom-unit.mjs`（等价 `pnpm test:sync:unit` / `pnpm test:custom:unit`）：

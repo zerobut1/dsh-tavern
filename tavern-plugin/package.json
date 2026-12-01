@@ -2,6 +2,7 @@
   "name": "dsh-tavern-plugin",
   "version": "3.5.0",
   "private": true,
+  "packageManager": "pnpm@11.25.0",
   "type": "module",
   "main": "lib/index.js",
   "dependencies": {

@@ -106,6 +106,7 @@ export function mergeProfileManifest({ source, current = {}, pluginPath, dataRoo
     ...currentDocument,
     name: 'dsh-profile-tavern',
     private: true,
+    ...(typeof sourceDocument.packageManager === 'string' && sourceDocument.packageManager ? { packageManager: sourceDocument.packageManager } : {}),
     dependencies,
     dsh: {
       ...currentDsh,
