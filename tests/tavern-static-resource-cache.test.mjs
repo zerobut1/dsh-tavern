@@ -116,3 +116,36 @@ test('有时效的模块缓存会重新下载可变版本，下载失败时使�
   source = ''
   assert.match((await cache.get(url, { maxAgeMs: 0 })).body.toString(), /version = 2/)
 })
+
+test('固定公网 IP 下载时使用同一份 undici.fetch 与 Agent，不与 Node 内置 fetch 混用', async t => {
+  const rootDir = await mkdtemp(path.join(os.tmpdir(), 'dsh-tavern-pinned-cache-'))
+  t.after(() => rm(rootDir, { recursive: true, force: true }))
+  const pinned = [{ address: '104.16.180.112', family: 4 }]
+  let createdAgent = null
+  let destroyed = false
+  let undiciFetchCall = null
+  class FakeAgent {
+    constructor(options) { this.options = options; createdAgent = this }
+    async destroy() { destroyed = true }
+  }
+  const cache = createTavernStaticResourceCache({
+    rootDir,
+    verifyHostname: async () => pinned,
+    loadUndici: async () => ({
+      Agent: FakeAgent,
+      fetch: async (url, init) => {
+        undiciFetchCall = { url, dispatcher: init?.dispatcher }
+        return response('export const gsap = {};', 'application/javascript', url)
+      }
+    })
+  })
+  const result = await cache.get('https://cdn.example.test/npm/gsap@3.15.0/+esm')
+  assert.match(result.body.toString(), /gsap/)
+  assert.ok(createdAgent)
+  assert.equal(undiciFetchCall?.dispatcher, createdAgent)
+  assert.equal(destroyed, true)
+  const allResult = await new Promise(resolve => createdAgent.options.connect.lookup('cdn.example.test', { all: true }, (_e, addrs) => resolve(addrs)))
+  assert.deepEqual(allResult, pinned)
+  const singleResult = await new Promise(resolve => createdAgent.options.connect.lookup('cdn.example.test', {}, (_e, addr, family) => resolve({ addr, family })))
+  assert.deepEqual(singleResult, { addr: '104.16.180.112', family: 4 })
+})
