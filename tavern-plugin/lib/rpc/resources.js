@@ -29,6 +29,12 @@ export function createResourceHandlers(deps) {
       : skill)
   }
   return {
+    async addPresetEntry(args) {
+      return await presetLibrary.addEntry(args?.path, args?.phase, args?.revision)
+    },
+    async deletePresetEntry(args) {
+      return { preset: await presetLibrary.deleteEntry(args?.path, args?.entryKey, args?.revision) }
+    },
     async getResourceWorkspace(args) {
       const workspaceId = args?.workspaceId
       if (typeof workspaceId === 'string' && workspaceId) {
