@@ -1,6 +1,7 @@
 {
   "name": "dsh-profile-tavern",
   "version": "3.5.0",
+  "packageManager": "pnpm@11.25.0",
   "scripts": {
     "build:website": "node bin/build-website.mjs",
     "wiki:references": "node bin/sync-wiki-references.mjs",
@@ -13,6 +14,8 @@
     "restart:tavern": "node ./bin/dsh-tavern.mjs restart",
     "status:tavern": "node ./bin/dsh-tavern.mjs status",
     "test": "node bin/test-tavern.mjs",
+    "test:sync:unit": "node bin/test-custom-unit.mjs",
+    "test:custom:unit": "node bin/test-custom-unit.mjs",
     "test:play": "node testsets/test-play.mjs",
     "test:e2e": "node bin/build-tavern-client.mjs --check && node tests/e2e/gameplay.mjs",
     "test:e2e:display": "node bin/build-tavern-client.mjs --check && node tests/e2e/gameplay.mjs --display-regression",
@@ -74,7 +77,24 @@
     "dsh-asset-library": "link:./tavern-plugin/packages/dsh-asset-library",
     "esbuild": "0.25.12",
     "dsh-tavern-stage": "link:./tavern-plugin/packages/dsh-tavern-stage",
-    "dsh-tavern-tts": "link:./tavern-plugin/packages/dsh-tavern-tts"
+    "dsh-tavern-tts": "link:./tavern-plugin/packages/dsh-tavern-tts",
+    "@deepseek-ai/dsh-session": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-session-persistence": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-session-persistence-jsonl": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-session-query": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-session-format-catalog": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-session-format-v2-to-v3": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-session-format-v3-to-v4": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-api-session-controller": "0.2.1-rc.2",
+    "@deepseek-ai/cordis": "4.0.5",
+    "@deepseek-ai/dsh-scope": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-session-title": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-subagent": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-tools": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-util-time": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-attachment": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-agent": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-sandbox": "0.2.1-rc.2"
   },
   "description": "DSH Tavern: standalone tavern Profile bundle",
   "engines": {
