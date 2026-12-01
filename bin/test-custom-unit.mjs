@@ -19,7 +19,7 @@ const upstreamUnits = [
 ]
 // Minimal custom units: in-memory ports or self-owned temporary fixtures only.
 // No DSH installation/user data, ffmpeg, listening ports, browser or model API.
-const customUnits = []
+const customUnits = ['persistent-status-view']
 if (process.argv.length > 2) {
   console.error('同步单元测试使用固定清单，不接受临时文件或用例筛选。')
   process.exit(1)
