@@ -251,11 +251,20 @@
 					};
 				} else {
 					const originalQuery = currentQuery;
+					function chatBridgeSelector(selector) {
+						if (typeof selector !== 'string' || selector.includes(',')) return '';
+						const match = selector.trim().match(/^#chat(?:\s+|>\s*)(.+)$/);
+						if (!match) return '';
+						const tail = match[1].trim();
+						if (/^\.mes(?=$|[\s.:[#>,+~])/.test(tail)) return tail.replace(/^\.mes/, '.mes[mesid]');
+						return '.mes[mesid] ' + tail;
+					}
 					function querySelectorAll(selector) {
 						const found = originalQuery.call(this, selector);
-						if (selector !== '#chat .mes') return found;
+						const mapped = chatBridgeSelector(selector);
+						if (!mapped) return found;
 						let extra;
-						try { extra = originalQuery.call(this, '.mes[mesid]'); } catch (_) { return found; }
+						try { extra = originalQuery.call(this, mapped); } catch (_) { return found; }
 						if (!extra || !extra.length) return found;
 						const seen = new Set();
 						const merged = [];

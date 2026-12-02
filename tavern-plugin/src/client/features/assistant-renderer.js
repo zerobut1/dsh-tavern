@@ -1066,6 +1066,11 @@
                     item.setAttribute(attribute, "");
                     return function () { item.removeAttribute(attribute); };
                 }, [recentFloor, eagerFloor, floorShown]);
+                const scriptLayer = (function () {
+                    const messageId = liveState.view?.tavernHelper?.turnMessageIds?.[String(storyTurn)];
+                    return settled && !sessionTransitioning && Number.isSafeInteger(messageId) && liveState.view?.tavernRuntimePolicy?.trustedCardMode
+                        ? { sessionId: props.sessionId, messageId: messageId } : null;
+                })();
                 const rendered = sessionTransitioning ? [React.createElement("div", { key: "switching", className: "dsh-tavern-session-switching", role: "status" },
                     React.createElement("span", { className: "dsh-tavern-loading-line" }, React.createElement(Spinner, {}), React.createElement("span", null, "正在完成游戏初始化…")))] : waitingForHistory ? [React.createElement("div", {key:"history",role:"status"}, "正在读取历史内容…")] : deferredFloor ? [] : renderTavernAssistantBlocks({
 					// Publish native identity and this node's regeneration decision, not the whole view.
@@ -1089,11 +1094,7 @@
 					executeSlash: props.executeSlash,
 					sessionId: props.sessionId,
 					turn: storyTurn,
-					scriptLayer: (function () {
-						const messageId = liveState.view?.tavernHelper?.turnMessageIds?.[String(storyTurn)];
-						return settled && !sessionTransitioning && Number.isSafeInteger(messageId) && liveState.view?.tavernRuntimePolicy?.trustedCardMode
-							? { sessionId: props.sessionId, messageId: messageId } : null;
-					})(),
+					scriptLayer: scriptLayer,
 					renderMessageImages: function (images) { return renderTavernMessageImages(props, images && images.images, images && images.align); },
 					plugin: pluginText,
 					mentions: mentions,
@@ -1151,7 +1152,11 @@
                     && prepared?.lifecycleRevision === Number(helper?.lifecycleRevision || 0)
                     && typeof prepared.text === "string" && prepared.text.trim()
                     ? React.createElement(TavernPreparedScriptMessage, {key:props.sessionId+":"+prepared.lifecycleRevision, sessionId:props.sessionId, preparedText:prepared.text, executeSlash:props.executeSlash}) : null;
-                const tavernBody = legacyGreeting ? React.createElement(TavernLegacyGreeting, {key:props.sessionId+":greeting", source:greetingSource, sessionId:props.sessionId, executeSlash:props.executeSlash}, rendered) : rendered;
+                const tavernBody = legacyGreeting
+                    ? React.createElement(TavernLegacyGreeting, {key:props.sessionId+":greeting", source:greetingSource, sessionId:props.sessionId, executeSlash:props.executeSlash}, rendered)
+                    : (scriptLayer && !waitingForHistory && !deferredFloor
+                        ? React.createElement("div", {className:"mes", mesid:String(scriptLayer.messageId), is_user:"false"}, React.createElement("div", null, rendered))
+                        : rendered);
                 // A plugin's look for the whole turn (registerTurnView) wraps Tavern's own rendering.
                 const body = playView && !waitingForHistory ? tavernTurnViewElement(turnView, { gameId: props.sessionId, turn: storyTurn, settled: settled, streaming: data.status === "running",
                     greeting: greetingId === 0, text: (data.blocks || []).filter(block => block && block.kind === "text").map(block => String(block.text || "")).join("\n"),

@@ -51,19 +51,21 @@ test('脚本可扫描待接管正文，角色名改写后才显示副本并保�
 })
 
 test('开局脚本的 #chat .mes 能找到故事楼层里的开场，卸下后恢复原查询', () => {
-  const dom = new JSDOM('<!doctype html><body><article><div class="mes" mesid="0" is_user="false"><div class="mes_text">开场</div></div></article></body>')
+  const dom = new JSDOM('<!doctype html><body><article><div class="mes" mesid="0" is_user="false"><div class="mes_text">开场</div></div></article><article><div class="mes" mesid="2" is_user="false"><div class="mes_text"><span class="thdl-ava is-ph"></span></div></div></article></body>')
   const { document } = dom.window
   const host = { document }
   const releaseA = installFacade(host, { document: {} })
   const releaseB = installFacade(host, { document: {} })
   const found = document.querySelectorAll('#chat .mes')
-  assert.equal(found.length, 1)
-  assert.equal(found[0].getAttribute('mesid'), '0')
-  assert.equal(document.querySelectorAll('.mes_text').length, 1)
+  assert.equal(found.length, 2)
+  assert.deepEqual([...found].map(node => node.getAttribute('mesid')), ['0', '2'])
+  assert.equal(document.querySelectorAll('#chat .thdl-ava.is-ph').length, 1)
+  assert.equal(document.querySelectorAll('.mes_text').length, 2)
   releaseA()
-  assert.equal(document.querySelectorAll('#chat .mes').length, 1)
+  assert.equal(document.querySelectorAll('#chat .mes').length, 2)
   releaseB()
   assert.equal(document.querySelectorAll('#chat .mes').length, 0)
+  assert.equal(document.querySelectorAll('#chat .thdl-ava.is-ph').length, 0)
   dom.window.close()
 })
 
@@ -89,4 +91,54 @@ test('开场副本保留原文给脚本读取，脚本挂上界面后才盖住�
   cleanup()
   assert.equal(native.hidden, false)
   dom.window.close()
+})
+
+test('含行内片段与正文的消息归入同一个脚本层，纯行内消息保持独立片段', async t => {
+  const vm = await import('./fixtures/client-vm.mjs')
+  const dom = new JSDOM('<!doctype html><body></body>')
+  t.after(() => dom.window.close())
+  let descriptor
+  const React = {
+    Fragment: Symbol.for('react.fragment'),
+    memo: fn => fn,
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+  }
+  vm.default.runInNewContext(await readFile(new URL('../tavern-plugin/lib/client.js', import.meta.url), 'utf8'), {
+    window: Object.assign(dom.window, { __ModuleLoader__: { load: d => { descriptor = d } } }),
+    document: dom.window.document,
+    console,
+  })
+  const client = descriptor.factory(name => {
+    if (name === 'react') return React
+    if (name === '@deepseek-ai/dsh-client-ui-chat') return { MessageMarkdown: function MessageMarkdown() {} }
+    return {}
+  })
+  const mixed = client.renderTavernProjection({
+    parts: [
+      { kind: 'html', content: '<details><summary>思考</summary><p>略</p></details>' },
+      { kind: 'markdown', text: '{鸾媚}「进来吧。」\n\n<人物立绘>' },
+      { kind: 'html', content: '<div class="xz-tc-wrap">人物面板</div>' },
+    ],
+  }, {
+    sessionId: 's', turn: 2, streaming: false, trustedCardMode: true,
+    scriptLayer: { sessionId: 's', messageId: 2 },
+  })
+  assert.equal(mixed.length, 1, '相邻行内片段与正文合并为单个脚本层，保证 .mes_text 唯一')
+  assert.equal(mixed[0].type.name, 'TavernScriptLayerPart')
+  const inner = mixed[0].children[0]
+  assert.equal(inner.length, 3)
+  assert.equal(inner[0].type, client.TavernInlineFragment)
+  assert.equal(inner[0].props.grouped, true)
+  assert.equal(inner[2].type, client.TavernInlineFragment)
+  assert.equal(inner[2].props.grouped, true)
+
+  const inlineOnly = client.renderTavernProjection({
+    parts: [{ kind: 'html', content: '<p>「<ruby>你好<rt>こんにちは</rt></ruby>」</p>' }],
+  }, {
+    sessionId: 's', turn: 2, streaming: false, trustedCardMode: true,
+    scriptLayer: { sessionId: 's', messageId: 2 },
+  })
+  assert.equal(inlineOnly.length, 1)
+  assert.equal(inlineOnly[0].type, client.TavernInlineFragment)
+  assert.equal(inlineOnly[0].props.grouped, undefined)
 })

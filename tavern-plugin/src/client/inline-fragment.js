@@ -21,6 +21,7 @@ function parseTavernInlineFragment(content, doc) {
 
 function TavernInlineFragment(props) {
     const ref = React.useRef(null);
+    const grouped = props.grouped === true;
     React.useLayoutEffect(function () {
         const root = ref.current;
         if (!root) return;
@@ -29,11 +30,11 @@ function TavernInlineFragment(props) {
         // Host fragments already inherit DSH's content font size; iframe zoom
         // would apply the same preference a second time.
         const colors = installTavernTextColors(root, {}, findTavernQuoteRanges);
-        if (props.scriptLayer) announceTavernMessageRendered(root.ownerDocument.defaultView, props.scriptLayer.sessionId, props.scriptLayer.messageId);
+        if (!grouped && props.scriptLayer) announceTavernMessageRendered(root.ownerDocument.defaultView, props.scriptLayer.sessionId, props.scriptLayer.messageId);
         return function () { colors.dispose(); root.replaceChildren(); };
-    }, [props.content, props.scriptLayer?.sessionId, props.scriptLayer?.messageId]);
-    return React.createElement('div', {ref, className:'mes_text dsh-tavern-inline-fragment',
-        'data-dsh-script-layer':props.scriptLayer ? '' : undefined,
-        'data-session':props.scriptLayer?.sessionId,
-        'data-mesid':props.scriptLayer ? String(props.scriptLayer.messageId) : undefined});
+    }, [props.content, grouped, props.scriptLayer?.sessionId, props.scriptLayer?.messageId]);
+    return React.createElement('div', {ref, className: grouped ? 'dsh-tavern-inline-fragment' : 'mes_text dsh-tavern-inline-fragment',
+        'data-dsh-script-layer': !grouped && props.scriptLayer ? '' : undefined,
+        'data-session': !grouped ? props.scriptLayer?.sessionId : undefined,
+        'data-mesid': !grouped && props.scriptLayer ? String(props.scriptLayer.messageId) : undefined});
 }

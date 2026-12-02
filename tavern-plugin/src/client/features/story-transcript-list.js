@@ -540,7 +540,9 @@ function createTavernStoryTranscriptFeature(deps) {
 		const greetingSource = helper?.messages?.[0]?.message ?? row.text ?? ''
 		const bodyNode = legacyGreeting
 			? h(StoryLegacyGreeting, { key: String(props.sessionId || '') + ':greeting', source: greetingSource }, rawBody)
-			: rawBody
+			: (scriptLayer
+				? h('div', { className: 'mes', mesid: String(scriptLayer.messageId), is_user: 'false' }, h('div', null, rawBody))
+				: rawBody)
 		const turnBody = playView && (turnView?.view || turnView?.after.length) ? tavernTurnViewElement(turnView, {
 			gameId: mediaSessionId, turn: projectionTurn, settled: !row.streaming, streaming: row.streaming === true,
 			greeting: row.greeting === true, text: row.text, lines: bubbleCastLines(projection?.body)

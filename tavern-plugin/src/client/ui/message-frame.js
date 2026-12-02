@@ -481,27 +481,64 @@
 				}).join("\n")) + '</div></div></div>';
 				return h(TavernMessageFrame, Object.assign({}, options, { key: "opening-runtime", content: content, partIndex: 0, eager: options.eagerFrame }));
 			}
-			return parts.map(function (part, index) {
+			const scripted = Boolean(options.scriptLayer && !options.streaming);
+			function renderMarkdownPart(part, index) {
+				const renderMarkdown = function (text, key, offset = 0) { return h(bubblePublicationType(), { key: key, sessionId: options.sessionId, voiceScope: String(options.turn) + ":" + index + (offset ? ":plugin:" + key : ""), stageSource: options.forkStageSource, stageParaBase: parts.slice(0, index).reduce((n, item) => n + (item.kind === "markdown" ? galParagraphCount(item.text) : 0), 0), stageParaOffset: pluginTextPosition(part.text, offset), interrupted: options.interrupted, voiceAuto: options.voiceAuto, text: text, streaming: options.streaming, labels: tavernMarkdownLabels(options.codeLabels), codeLabels: options.codeLabels, fileMentions: options.mentions }); };
+				return options.plugin ? options.plugin.render(String(part.text || ""), index, renderMarkdown, scripted) : renderMarkdown(String(part.text || ""), index);
+			}
+			const rendered = [];
+			let run = [];
+			function flushRun() {
+				if (!run.length) return;
+				const items = run;
+				run = [];
+				const hasMarkdown = items.some(function (item) { return item.kind === "markdown"; });
+				if (scripted && hasMarkdown) {
+					const signature = items.map(function (item) {
+						return item.kind === "markdown" ? "m:" + item.text : "h:" + item.content;
+					}).join("\0");
+					const children = items.map(function (item) {
+						return item.kind === "markdown"
+							? h(React.Fragment, { key: item.index }, renderMarkdownPart(item.part, item.index))
+							: h(TavernInlineFragment, { key: item.index, content: item.content, grouped: true });
+					});
+					rendered.push(h(TavernScriptLayerPart, { key: items[0].index, layer: options.scriptLayer, partIndex: items[0].index, text: signature }, children));
+					return;
+				}
+				items.forEach(function (item) {
+					if (item.kind === "markdown") rendered.push(h(React.Fragment, { key: item.index }, renderMarkdownPart(item.part, item.index)));
+					else rendered.push(h(TavernInlineFragment, { key: item.index, content: item.content, scriptLayer: options.scriptLayer }));
+				});
+			}
+			parts.forEach(function (part, index) {
 				if (part.kind === "markdown") {
-					const renderMarkdown = function (text, key, offset = 0) { return h(bubblePublicationType(), { key: key, sessionId: options.sessionId, voiceScope: String(options.turn) + ":" + index + (offset ? ":plugin:" + key : ""), stageSource: options.forkStageSource, stageParaBase: parts.slice(0, index).reduce((n, part) => n + (part.kind === "markdown" ? galParagraphCount(part.text) : 0), 0), stageParaOffset: pluginTextPosition(part.text, offset), interrupted: options.interrupted, voiceAuto: options.voiceAuto, text: text, streaming: options.streaming, labels: tavernMarkdownLabels(options.codeLabels), codeLabels: options.codeLabels, fileMentions: options.mentions }); };
-					const scripted = options.scriptLayer && !options.streaming;
-					const markdown = options.plugin ? options.plugin.render(String(part.text || ""), index, renderMarkdown, scripted) : renderMarkdown(String(part.text || ""), index);
-					return scripted ? h(TavernScriptLayerPart, { key: index, layer: options.scriptLayer, partIndex: index, text: String(part.text || "") }, markdown) : markdown;
+					run.push({ kind: "markdown", index: index, part: part, text: String(part.text || "") });
+					return;
 				}
 				// Rounds past the render depth keep their prose; the card's HTML waits for one click.
 				if (typeof options.deferHtml === "function") {
-					if (parts.findIndex(function (item) { return item.kind === "html"; }) !== index) return null;
-					return h("button", { key: index, type: "button", className: "dsh-tavern-btn dsh-tavern-render-round", title: "只有最近 3 轮渲染卡片界面，更早的轮次只显示文字；点击后渲染本轮", onClick: options.deferHtml }, "渲染此轮");
+					flushRun();
+					if (parts.findIndex(function (item) { return item.kind === "html"; }) !== index) return;
+					rendered.push(h("button", { key: index, type: "button", className: "dsh-tavern-btn dsh-tavern-render-round", title: "只有最近 3 轮渲染卡片界面，更早的轮次只显示文字；点击后渲染本轮", onClick: options.deferHtml }, "渲染此轮"));
+					return;
 				}
 				// Plugin markers inside card HTML cannot be split out; show them after that part.
 				const pluginHtml = options.plugin && !options.openingPreview ? options.plugin.renderHtmlMarkers(String(part.content !== undefined ? part.content : part.html || "")) : null;
 				const content = pluginHtml ? pluginHtml.html : String(part.content !== undefined ? part.content : part.html || "");
+				const isInline = options.trustedCardMode === true && !options.openingPreview && parseTavernInlineFragment(content, window.document);
+				if (isInline && !(pluginHtml && pluginHtml.after)) {
+					run.push({ kind: "inline", index: index, content: content });
+					return;
+				}
+				flushRun();
 				// Keep the original frame identity when markers are moved after its HTML.
-				const html = options.trustedCardMode === true && !options.openingPreview && parseTavernInlineFragment(content, window.document)
+				const html = isInline
 					? h(TavernInlineFragment, { key: index, content: content, scriptLayer: options.scriptLayer })
 					: h(TavernMessageFrame, { key: index, content: content, sessionId: options.sessionId, turn: options.turn, partIndex: index, frameOwner: options.frameOwner, frameSizing: options.frameSizing, helperContext: options.helperContext, helperContextReader: options.helperContextReader, openingPreview: options.openingPreview, onSelectOpening: options.onSelectOpening, onSubmitOpening: options.onSubmitOpening, trustedCardMode: options.trustedCardMode, eager: options.eagerFrame, executeSlash: options.executeSlash });
-				return pluginHtml && pluginHtml.after ? h(React.Fragment, { key: index }, html, pluginHtml.after) : html;
+				rendered.push(pluginHtml && pluginHtml.after ? h(React.Fragment, { key: index }, html, pluginHtml.after) : html);
 			});
+			flushRun();
+			return rendered;
 		}
 
 		function TavernScriptLayerMedia(props) {

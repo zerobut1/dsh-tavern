@@ -99,7 +99,7 @@
 						|| !record.subscriptions.has("character_message_rendered")) continue;
 					const seen = new Set();
 					for (const node of hostDocument.querySelectorAll("[data-dsh-script-layer]")) {
-						if (!node.isConnected || !node.hidden || node.getAttribute("data-session") !== String(sessionId)) continue;
+						if (!node.isConnected || !(node.hidden || node.hasAttribute("data-dsh-script-pending")) || node.getAttribute("data-session") !== String(sessionId)) continue;
 						const id = Number(node.getAttribute("data-mesid"));
 						if (!Number.isSafeInteger(id) || id < 0 || seen.has(id)) continue;
 						seen.add(id);
