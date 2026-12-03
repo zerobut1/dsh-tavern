@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import vm from 'node:vm'
 import { helperClient } from './fixtures/helper-host-harness.mjs'
-import { sessionOpeningDescriptor, selectSessionOpening } from '../tavern-plugin/lib/domain/session-opening.js'
+import { createSessionOpeningChanges, sessionOpeningDescriptor, selectSessionOpening } from '../tavern-plugin/lib/domain/session-opening.js'
+import { createTavernScriptHostAdapter } from '../tavern-plugin/lib/domain/tavern-script-host-adapter.js'
+import { createWorldBookLibrary } from '../tavern-plugin/lib/domain/worldbook-library.js'
+import { openingSettlementContext } from '../tavern-plugin/lib/domain/settlement-turn.js'
 
 const card = { name: '测试卡', first_mes: '【首页】', alternate_greetings: ['实际开场', ''] }
 const initial = () => ({ id: 'chat', sessionId: 'session', mode: 'story', messages: [{ role: 'assistant', text: '【首页】', greeting: true }] })
@@ -45,4 +48,103 @@ for (const method of ['saveChat', 'setChatMessage', 'setChatMessages', 'swipe.to
   assert.equal(chat.sessionId, 'session')
   assert.equal(chat.messages[0].openingChoiceId, 'alternate:0')
   assert.equal(w.SillyTavern.chat[0].mes, '实际开场')
+})
+
+test('会话内未开打时执行 /sys … | /cut 0 | /trigger 会保留开场变量、注入首轮开局设定并同步前缀，已有剧情则拒绝', async () => {
+  let stored = {
+    id: 'chat-1', sessionId: 'session-1', cardPath: 'cards/test.json', mode: 'story', requestMode: 'dsh',
+    openingText: '', cardContextSnapshot: '旧前缀', cardContextRevision: 1, tavernHelperLifecycleRevision: 2,
+    mvu: { enabled: true, owner: 'official', openingInitialization: { version: 2, status: 'pending' } },
+    messages: [{
+      role: 'assistant', greeting: true, text: '[重塑仙缘]', sourceText: '[重塑仙缘]', swipeId: 1,
+      swipes: ['【首页】', '[重塑仙缘]'],
+      variables: [{}, { stat_data: { 主角: { 境界: '筑基初期' } }, schema: { type: 'object' } }]
+    }]
+  }
+  const ensured = []
+  const session = { events: [], surface: { nodes: [] } }
+  const opening = createSessionOpeningChanges({
+    chats: {
+      resolve: async () => structuredClone(stored),
+      update: async (_id, mutate) => { const next = structuredClone(stored); mutate(next); stored = next; return structuredClone(stored) },
+      openingSwitchState: async () => structuredClone(stored)
+    },
+    cards: { readChat: async () => card },
+    snapshots: { rebuildPrefix: async () => ({ cardContextSnapshot: '含开局世界书的新前缀', cardContextRevision: 2 }) },
+    native: {
+      wait: async () => ({ session, agent: { phase: { kind: 'idle' } } }),
+      assertReplacementAllowed() {},
+      ensurePrefix: async (_s, text, rev) => ensured.push({ text, rev }),
+      flush: async () => {}
+    },
+    scriptContinuity: {},
+    serialize: (_id, work) => work(),
+    now: () => 123456
+  })
+
+  const res = await opening.applyOpeningCommand('session-1', {
+    line: '/sys [仙缘已定]\n**道号**: 林玄\n**容貌**: 眉目如画\n**出身**: 散修\n**功法**: 青莲剑诀 | /cut 0 | /trigger'
+  })
+  assert.deepEqual(res, { applied: true, input: '继续。', lifecycleRevision: 3 })
+  assert.equal(stored.openingPrepared, true)
+  assert.equal(stored.messages.length, 1)
+  assert.equal(stored.messages[0].role, 'system')
+  assert.equal(stored.messages[0].openingSetup, true)
+  assert.equal(stored.messages[0].variables[0].stat_data.主角.境界, '筑基初期')
+  assert.equal(stored.mvu.openingInitialization.status, 'complete')
+  assert.equal(stored.tavernScriptPrompts[0].id, 'dsh-opening-system')
+  assert.match(stored.tavernScriptPrompts[0].content, /林玄[\s\S]*眉目如画[\s\S]*青莲剑诀/)
+  assert.deepEqual(ensured, [{ text: '含开局世界书的新前缀', rev: 2 }])
+
+  // 模拟第一轮正文已落盘：结算上下文应包含开局设定，且再次执行开局 /sys 应被拒绝
+  stored.messages.push({ role: 'user', text: '继续。' }, { role: 'assistant', text: '首轮正文' })
+  assert.match(openingSettlementContext(stored.messages, 2), /林玄[\s\S]*青莲剑诀/)
+  await assert.rejects(
+    opening.applyOpeningCommand('session-1', { line: '/sys 二次覆盖 | /cut 0 | /trigger' }),
+    /已有剧情/
+  )
+})
+
+test('会话内 Helper 创建并写入独立世界书时自动绑定到当前人物卡并保留内嵌书', async () => {
+  const files = new Map()
+  const bindings = new Map()
+  const cards = new Map([['cards/daoyuan.json', {
+    name: '道渊', character_book: { name: '道渊主书', entries: [{ id: 0, comment: '主设定', content: '玄天界', enabled: true, keys: [] }] }
+  }]])
+  const library = createWorldBookLibrary({
+    normalizePath: (p, kind) => String(p).startsWith(kind + 's/') ? p : kind + 's/' + p,
+    removeStandalone: async () => {},
+    resources: {
+      async globalSources() { return [] },
+      async setGlobal() {},
+      async list() { return [...files.keys()] },
+      async readText(p) { return files.get(p) },
+      async metadata() { return { importedAt: 1, updatedAt: 2 } },
+      async import(prepared, working) { const p = 'worldbooks/' + prepared.name; files.set(p, JSON.stringify(working)); return p },
+      async write(p, text) { files.set(p, text) },
+      async bindingForCard(cardPath) {
+        const value = bindings.get(cardPath)
+        if (!value) return { kind: 'default' }
+        return { kind: 'multiple', sources: value.map(s => ({ ...s, available: true })) }
+      },
+      async bind(cardPath, locator) { bindings.set(cardPath, locator) },
+      async bindMany(cardPath, sources) { bindings.set(cardPath, structuredClone(sources)) },
+      async unbind(cardPath) { bindings.delete(cardPath) }
+    },
+    cards: { listPaths: async () => [...cards.keys()], read: async p => cards.get(p), update: async () => {} }
+  })
+  const chat = { id: 'c1', sessionId: 's1', cardPath: 'cards/daoyuan.json', mode: 'story', mvu: { enabled: true }, messages: [] }
+  const adapter = createTavernScriptHostAdapter({
+    resolveChat: async () => chat,
+    writeChat: async () => chat,
+    scriptDispatch: {},
+    readCard: async () => cards.get(chat.cardPath),
+    readExtensions: async () => ({ helperScripts: [{ id: 's', enabled: true, type: 'script', content: '1' }], regexScripts: [] }),
+    worldBooks: library
+  })
+  await adapter.createWorldbook('s1', '开局创建人物')
+  const bound = await library.bound('cards/daoyuan.json', cards.get('cards/daoyuan.json'), chat)
+  assert.ok(bound.view.entries.some(e => e.content === '玄天界'))
+  assert.equal(bindings.get('cards/daoyuan.json').length, 2)
+  assert.equal(bindings.get('cards/daoyuan.json')[1].path, 'worldbooks/开局创建人物.json')
 })

@@ -4065,7 +4065,7 @@ export async function apply(ctx) {
       get serverScripts() { return serverScripts },
     }),
     createOpeningHandlers({
-      ensureNativeOpening, fullTemplateRuntime, getCardOpenings, openingPreparation, beginOpeningPreparation, requestPerformance,
+      applySessionOpeningCommand: conversationInitialization.applyOpeningCommand, ensureNativeOpening, fullTemplateRuntime, getCardOpenings, openingPreparation, beginOpeningPreparation, requestPerformance,
       runtimePresets, startChat, switchSessionOpening: conversationInitialization.switchOpening, str,
     }),
     createResourceHandlers({

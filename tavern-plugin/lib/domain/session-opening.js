@@ -5,6 +5,7 @@ import { sessionEvents } from './session-events.js'
 import { replaceSessionSurface } from './session-surface-mutations.js'
 import { isNewTurnInput } from './session-turn-input.js'
 import { isDisplayOnlyGreeting, projectOpeningGreeting } from './opening-greeting.js'
+import { applyOpeningCommand as applyOpeningCommandToChat, parseOpeningCommand } from './opening-command.js'
 import { projectReplyLayers } from './reply-presentation.js'
 import { writeReplyProse } from './reply-prose.js'
 import { composeTavernRegexScripts } from './card-extension-reading.js'
@@ -180,7 +181,7 @@ export function projectSessionOpening(session, chat, decision) {
   return { ...decision, messages }
 }
 
-export function createSessionOpeningChanges({ chats, cards, snapshots, native, scriptContinuity, serialize }) {
+export function createSessionOpeningChanges({ chats, cards, snapshots, native, scriptContinuity, serialize, now = Date.now }) {
   const playerNameBusy = '请等当前生成结束后再修改玩家称呼'
   // Chat is the durable selection. Reopen and first submission can finish an
   // interrupted write to the DSH history using this same operation.
@@ -266,6 +267,49 @@ export function createSessionOpeningChanges({ chats, cards, snapshots, native, s
     return { selectedIndex: input.swipeId, lifecycleRevision: lifecycle + 1, openingVersion: sessionOpeningDescriptor(saved, card).version }
   }
 
+  async function applyOpeningCommand(sessionId, input = {}) {
+    const command = parseOpeningCommand(input.line)
+    if (!command.systemText) return { applied: false, input: command.input }
+    const original = await chats.resolve(sessionId)
+    if (!original || !['story', 'script'].includes(original.mode)) throw new Error('找不到游玩对话')
+    const target = await native.wait(sessionId)
+    assertOpeningIdle(target, original.id)
+    const chat = await recover(original, target)
+    const messages = chat.messages || []
+    if (messages.length !== 1 || messages[0]?.greeting !== true || chat.regenInProgress
+      || Object.values(chat.timeline?.operations || {}).some(op => op.status === 'running' && !(op.kind === 'body' && op.bodyGeneration?.status === 'failed'))) {
+      throw new Error('已有剧情的对话不能执行开局设定命令，请新开游戏')
+    }
+    const existingNativeGreeting = findSessionOpening(target.session, chat)
+    if (command.removeGreeting && existingNativeGreeting) native.assertReplacementAllowed()
+    const prefixPatch = chat.requestMode !== 'sillytavern' && typeof snapshots?.rebuildPrefix === 'function'
+      ? await snapshots.rebuildPrefix(chat)
+      : null
+    const saved = await persist(chat, target, 'opening.command', current => {
+      assertOpeningIdle(target, current.id)
+      const currentMessages = current.messages || []
+      if (currentMessages.length !== 1 || currentMessages[0]?.greeting !== true) {
+        throw new Error('已有剧情的对话不能执行开局设定命令，请新开游戏')
+      }
+      const greeting = currentMessages[0]
+      const swipeIndex = Math.max(0, Number(greeting.swipeId) || 0)
+      const greetingVariables = Array.isArray(greeting.variables) && greeting.variables[swipeIndex] && typeof greeting.variables[swipeIndex] === 'object'
+        ? greeting.variables[swipeIndex]
+        : (current.variables && typeof current.variables === 'object' ? current.variables : {})
+      const nativeGreeting = command.removeGreeting ? findSessionOpening(target.session, current) : undefined
+      applyOpeningCommandToChat(current, command, greetingVariables, now)
+      current.openingPrepared = true
+      if (prefixPatch) Object.assign(current, prefixPatch)
+      current.tavernHelperLifecycleRevision = (Number(current.tavernHelperLifecycleRevision) || 0) + 1
+      return nativeGreeting
+    })
+    if (prefixPatch && target?.session && typeof native.ensurePrefix === 'function') {
+      await native.ensurePrefix(target.session, saved.cardContextSnapshot, Number(saved.cardContextRevision) || 0)
+      await native.flush(target.session)
+    }
+    return { applied: true, input: command.input, lifecycleRevision: Number(saved.tavernHelperLifecycleRevision) || 0 }
+  }
+
   async function setPlayerName(sessionId, userName, persona, { explicitPersona = false, readLibrary } = {}) {
     let chat = await chats.resolve(sessionId)
     if (readLibrary) {
@@ -345,6 +389,7 @@ export function createSessionOpeningChanges({ chats, cards, snapshots, native, s
   return Object.freeze({
     recover,
     switchOpening: (sessionId, input) => serialize(sessionId, () => switchOpening(sessionId, input)),
+    applyOpeningCommand: (sessionId, input) => serialize(sessionId, () => applyOpeningCommand(sessionId, input)),
     setPlayerName: (sessionId, userName) => serialize(sessionId, () => setPlayerName(sessionId, userName)),
     setPlayerPersona: (sessionId, persona, userName) => serialize(sessionId, () => setPlayerName(sessionId, persona?.name ?? userName, persona, { explicitPersona: true })),
     syncPlayerPersona: (sessionId, readLibrary) => serialize(sessionId, () => syncPlayerPersona(sessionId, readLibrary)),

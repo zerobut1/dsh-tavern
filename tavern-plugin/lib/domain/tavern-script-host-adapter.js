@@ -613,11 +613,25 @@ export function createTavernScriptHostAdapter(options = {}) {
     return { chat, record, transaction, sessionId }
   }
 
+  async function bindStandaloneToCard(chat, source) {
+    if (!chat?.cardPath || !['story', 'script'].includes(chat.mode || 'story') || source?.kind !== 'standalone') return
+    if (typeof options.worldBooks.bind !== 'function') return
+    if (typeof options.worldBooks.get === 'function') {
+      const existing = await options.worldBooks.get(source).catch(() => null)
+      if (existing?.globalEnabled === true) return
+    }
+    await options.worldBooks.bind(chat.cardPath, source)
+  }
+
   async function createWorldbook(sessionId, name) {
     const chat = await resolveChat(sessionId)
     await assertScriptEnabled(chat)
     if (settlement.has(str(sessionId))) throw new Error('MVU 结算事务不能创建跨存储的世界书')
     const created = await options.worldBooks.create(name)
+    if (typeof options.worldBooks.named === 'function') {
+      const record = await options.worldBooks.named(name).catch(() => null)
+      if (record?.source) await bindStandaloneToCard(chat, record.source)
+    }
     return { created, names: await options.worldBooks.names() }
   }
 
@@ -657,6 +671,9 @@ export function createTavernScriptHostAdapter(options = {}) {
       const updated = operations.length === 0
         ? resolved.record
         : await observeResourceSave(resourceSaveSummary('worldbook', resolved.record.localChatId ? 'session' : resolved.record.source.kind === 'card' ? 'card' : 'worldbook', before, entries), () => updateBoundWorldbook(resolved, { operations }), summary => options.recordResourceSave?.(sessionId, summary))
+      if (!transaction && operations.length > 0 && str(name).trim() !== '' && str(name).trim() !== 'current' && !resolved.record.localChatId && resolved.record.source?.kind === 'standalone') {
+        await bindStandaloneToCard(resolved.chat, resolved.record.source)
+      }
       // A saved book comes back without the plugin entries the game adds on top; keep them as a read shows them.
       const plugins = updated === resolved.record ? [] : resolved.record.view.entries.filter(entry => entry.plugin)
       const version = scriptWorldbookVersion(updated)

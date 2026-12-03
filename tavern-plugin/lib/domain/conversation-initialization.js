@@ -35,7 +35,7 @@ export function createConversationInitialization(options) {
     return operation.finally(function () { if (pending.get(key) === operation) pending.delete(key) })
   }
 
-  const opening = createSessionOpeningChanges({ chats, cards, snapshots, native, scriptContinuity, serialize })
+  const opening = createSessionOpeningChanges({ chats, cards, snapshots, native, scriptContinuity, serialize, now })
 
   function newChat(card, mode) {
     const chatMode = mode === 'card' ? 'card' : (mode === 'script' ? 'script' : 'story')
@@ -451,6 +451,7 @@ export function createConversationInitialization(options) {
     prepareImport: input => serialize(input.sessionId, () => initialize({ ...input, mode: 'play', requestMode: 'dsh', importDraft: true })),
     ensureOpening: sessionId => serialize(sessionId, () => recover(sessionId)),
     switchOpening: opening.switchOpening,
+    applyOpeningCommand: opening.applyOpeningCommand,
     setPlayerName: opening.setPlayerName,
     setPlayerPersona: opening.setPlayerPersona,
     syncPlayerPersona: opening.syncPlayerPersona,

@@ -208,6 +208,14 @@
                 if (/^\s*\/(?:pass|return|findentry|findlore|findwi)(?:\s|$)/i.test(String(line))) return executeReadPipeline(String(line), sessionId);
                 if (/^\/ejs(?:-refresh)?(?:\s|$)/.test(String(line))) return rpc("executeFullTemplateCommand", {text:line}, sessionId).then(function(result){return result.pipe;});
 				const draftMatch = /^\/setinput(?: ([\s\S]*))?$/.exec(String(line || ""));
+                const openingSysMatch = !draftMatch && /^\/sys\s+([\s\S]+?)(?:\s*\|\s*\/cut\s+0)?\s*\|\s*\/trigger(?:\s+await=(?:true|false))?\s*$/i.exec(String(line || "").trim());
+                if (openingSysMatch && openingSysMatch[1].trim() && !/(?<!\\)\|\s*\/(?!cut\s+0(?:\s*\||$)|trigger(?:\s|$))/i.test(openingSysMatch[1])) {
+                    return rpc("applySessionOpeningCommand", { line: String(line) }, sessionId).then(function (result) {
+                        liveTavernView.invalidate(sessionId);
+                        const nextInput = String(result && result.input || "继续。").trim() || "继续。";
+                        return execute("", sessionId, { inputText: nextInput });
+                    });
+                }
                 // Preflight before touching the composer: otherwise the greedy
                 // send match silently includes unsupported commands in the draft.
                 const pipes = draftMatch ? [] : Array.from(String(line || "").matchAll(/\|\s*(\/[\w-]+)/g));

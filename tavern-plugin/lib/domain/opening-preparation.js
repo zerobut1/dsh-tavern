@@ -270,6 +270,13 @@ export function createOpeningPreparation({ readCard, worldBooks, generate, gener
       if (!draft.runtimeEnabled) throw new Error('准备页脚本运行时未初始化')
       if (method === 'createTavernHelperWorldbook') {
         const created = await worldBooks.create(args.name)
+        if (draft.cardPath && typeof worldBooks.bind === 'function' && typeof worldBooks.named === 'function') {
+          const record = await worldBooks.named(args.name).catch(() => null)
+          if (record?.source?.kind === 'standalone') {
+            const info = typeof worldBooks.get === 'function' ? await worldBooks.get(record.source).catch(() => null) : null
+            if (info?.globalEnabled !== true) await worldBooks.bind(draft.cardPath, record.source)
+          }
+        }
         draft.worldbookNames = await worldBooks.names()
         return { created, names: draft.worldbookNames }
       }
