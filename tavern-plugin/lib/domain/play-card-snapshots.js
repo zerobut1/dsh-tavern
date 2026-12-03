@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { constantWorldBookContext } from './worldbook-recall.js'
 import { inspectWorldBookDocument } from './worldbook-resource.js'
 import { withoutLongTermPreference } from './session-stable-prefix.js'
+import { applyWorldInfoRegexTemplates } from './worldbook-regex.js'
 
 export function cardContentDigest(card) { return createHash('sha256').update(JSON.stringify(withoutPresentationOnly(card ?? null))).digest('hex') }
 // the Card Stage (extensions.dsh_stage), the stage skin (dsh_tavern.stage defaultSkin 「使用皮肤」, CONFIG 本卡皮肤) and the
@@ -39,13 +40,30 @@ function unboundCardAgent(chat) { return cardAgent(chat) && chat.cardReferenceCo
 /** Owns snapshot preparation, migration, persistence and concurrent build sharing. */
 // `readCard(chat)` is the card the game plays with (frozen at opening, replaced by an explicit reload);
 // `readLatestCard(cardPath)` is the card on disk. Update detection and the reload digest compare the two.
-export function createPlayCardSnapshots({ worldBooks, planner, readCard, readLatestCard, writeChat, updateChat, logger = console }) {
+export function createPlayCardSnapshots({ worldBooks, planner, readCard, readLatestCard, writeChat, updateChat, regexScripts, logger = console }) {
   const pending = new Map()
   const syncing = new Set()
   const lastSyncWarning = new Map()
 
+  async function activeRegexScripts(chat, card) {
+    if (typeof regexScripts === 'function') {
+      try {
+        const list = await regexScripts(card ? { ...chat, cardDefinitionSnapshot: card } : chat)
+        if (Array.isArray(list)) return list
+      } catch { /* fall back to embedded card regexes below */ }
+    }
+    const embedded = card?.extensions?.regex_scripts
+    return Array.isArray(embedded) ? embedded : []
+  }
+
   async function constantContext(chat, card) {
-    try { return prefixText(await worldBooks.bound(chat.cardPath, card, chat)) }
+    try {
+      const [worldBook, scripts] = await Promise.all([
+        worldBooks.bound(chat.cardPath, card, chat),
+        activeRegexScripts(chat, card)
+      ])
+      return prefixText(worldBook, scripts)
+    }
     catch (error) { logger.warn('dsh-tavern: 常驻世界书读取失败，已跳过:', str(error && error.message || error)) }
     return ''
   }
@@ -53,13 +71,23 @@ export function createPlayCardSnapshots({ worldBooks, planner, readCard, readLat
   // The one projection of the constant text a prefix bakes in and digests: the card's bound book only,
   // the same before and after the first floor. Foreground capabilities keep their own snapshot
   // (foreground-capabilities.js), which replaces this section in every real request.
-  function prefixText(worldBook) { return constantWorldBookContext({ worldBook }).context }
+  function prefixText(worldBook, scripts = []) {
+    const entries = worldBook?.view?.entries
+    const projected = Array.isArray(entries) && entries.length && Array.isArray(scripts) && scripts.length
+      ? (() => {
+          const next = applyWorldInfoRegexTemplates(entries, scripts)
+          return next === entries ? worldBook : { ...worldBook, view: { ...worldBook.view, entries: next } }
+        })()
+      : worldBook
+    return constantWorldBookContext({ worldBook: projected }).context
+  }
 
   async function build(chat, card, resolvedWorldBook) {
     let worldBook = resolvedWorldBook ?? null
     try { if (!unboundCardAgent(chat) && resolvedWorldBook === undefined) worldBook = await worldBooks.bound(chat.cardPath, card, chat) }
     catch (error) { logger.warn('dsh-tavern: 常驻世界书读取失败，已跳过:', str(error && error.message || error)) }
-    const worldBookContext = prefixText(worldBook)
+    const scripts = unboundCardAgent(chat) ? [] : await activeRegexScripts(chat, card)
+    const worldBookContext = prefixText(worldBook, scripts)
     const planned = unboundCardAgent(chat) ? '' : (await planner.plan({ purpose: 'play-card-snapshot', card, chat, worldBookContext })).text
     const patch = {
       cardContextSnapshot: planned,
@@ -209,8 +237,8 @@ export function createPlayCardSnapshots({ worldBooks, planner, readCard, readLat
   }
 
   /** Constant entries live in the card prefix; a changed set must rebuild it. */
-  function constantText(document) {
-    try { return constantWorldBookContext({ worldBook: document ? { view: inspectWorldBookDocument(document) } : null }).context }
+  function constantText(document, scripts = []) {
+    try { return prefixText(document ? { view: inspectWorldBookDocument(document) } : null, scripts) }
     catch { return '' }
   }
 
@@ -257,7 +285,8 @@ export function createPlayCardSnapshots({ worldBooks, planner, readCard, readLat
       const next = observed.snapshot
       const patch = { openingWorldbookSnapshot: next, worldbookLibraryDigest: next.libraryDigest,
         preparedWorldBook: null, preparedWorldBookContext: '' }
-      if (constantText(chat.openingWorldbookSnapshot.document) !== constantText(next.document)) {
+      const scripts = await activeRegexScripts(chat, chat.cardDefinitionSnapshot || definition)
+      if (constantText(chat.openingWorldbookSnapshot.document, scripts) !== constantText(next.document, scripts)) {
         // Constant entries live in the fixed prefix. Rebuild it from the card this
         // save was opened with, so an automatic update cannot pull a newer card
         // definition into the game behind the explicit reload's back.
@@ -294,11 +323,12 @@ export function createPlayCardSnapshots({ worldBooks, planner, readCard, readLat
     let record = null
     try { record = await worldBooks.bound(chat.cardPath, definition, chat) } catch { return { applied: false } }
     // Digest exactly what build() bakes in; a different projection rewrites the save on every read.
-    const digest = constantWorldbookDigest(prefixText(record))
+    const activeCard = syncEmbeddedBook ? definition : chat.cardDefinitionSnapshot || definition
+    const digest = constantWorldbookDigest(prefixText(record, await activeRegexScripts(chat, activeCard)))
     const prefixChanged = chat.cardContextConstants !== digest
     if (!prefixChanged && !syncEmbeddedBook) return { applied: false }
     const patch = prefixChanged
-      ? { ...(await build(chat, syncEmbeddedBook ? definition : chat.cardDefinitionSnapshot || definition, record)),
+      ? { ...(await build(chat, activeCard, record)),
           cardContextRevision: (Number(chat.cardContextRevision) || 0) + 1 }
       : { cardDefinitionSnapshot: structuredClone(definition), cardContentDigest: cardContentDigest(definition),
           worldbookLibraryDigest: worldbookContentDigest(record) }
@@ -363,7 +393,7 @@ export function createPlayCardSnapshots({ worldBooks, planner, readCard, readLat
     let worldBook = null
     try { if (!unboundCardAgent(chat)) worldBook = await worldBooks.bound(chat.cardPath, definition, chat) }
     catch (error) { logger.warn('dsh-tavern: 常驻世界书读取失败，已跳过:', str(error && error.message || error)) }
-    const worldBookContext = prefixText(worldBook)
+    const worldBookContext = prefixText(worldBook, unboundCardAgent(chat) ? [] : await activeRegexScripts(chat, definition))
     const planned = (await planner.plan({ purpose: 'play-card-snapshot', card: definition, chat, worldBookContext })).text
     if (planned === str(chat.cardContextSnapshot)) return null
     return {

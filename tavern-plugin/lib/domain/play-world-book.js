@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { projectAgentContent } from './runtime-content-projection.js'
 import { historyScanDepth } from './worldbook-activation.js'
 import { isMvuUpdateEntry, isWorldBookTemplateEntry, projectWorldBookTemplates } from './worldbook-recall.js'
@@ -7,6 +8,8 @@ import { hasTavernHelperVariableMacro } from './tavern-helper-variable-macros.js
 import { projectMvuNpcRegistration } from './mvu-npc-registration.js'
 import { isIdentityOnlyConstant, withIdentityNames } from './worldbook-entry-classification.js'
 import { cardWritesTo, deliveredBubbleEntries, unmarkedBubbleTitle } from './dialogue-bubbles.js'
+import { entryRandom } from './worldbook-random.js'
+import { applyWorldInfoRegexTemplates, evaluateWorldInfoRegexEntry, recallWorldbookEntriesByScanTexts } from './worldbook-regex.js'
 
 // A constant that only names the player or the card reads as plain text with this game's names: it is a static
 // constant in the fixed prefix every turn, and a rename changes that prefix once (the next request reads the new name).
@@ -40,7 +43,26 @@ async function bubbleBookOf(record, chat, worldBooks) {
 
 // The world book a game plays with, as the background and recall read it. cardBubbles(cardPath): the card's
 // 对话气泡, 'on' | 'off' | null (card-stage-settings.js cardBubbleChoice).
-export function createPlayWorldBook({ worldBooks, readChatCard, poolEntries, readOnlyTemplateRuntime, globalVariables = async () => ({}), cardBubbles = async () => null }) {
+export function createPlayWorldBook({ worldBooks, readChatCard, poolEntries, readOnlyTemplateRuntime, globalVariables = async () => ({}), cardBubbles = async () => null, regexScripts }) {
+  async function activeRegexScripts(chat, card) {
+    if (typeof regexScripts === 'function') {
+      try {
+        const list = await regexScripts(card ? { ...chat, cardDefinitionSnapshot: card } : chat)
+        if (Array.isArray(list)) return list
+      } catch { /* fall back to embedded card regexes below */ }
+    }
+    const embedded = card?.extensions?.regex_scripts
+    return Array.isArray(embedded) ? embedded : []
+  }
+
+  function withWorldInfoRegexes(record, scripts) {
+    const entries = record?.view?.entries
+    if (!Array.isArray(entries) || !entries.length) return record
+    const next = applyWorldInfoRegexTemplates(entries, scripts)
+    if (next === entries) return record
+    return { ...record, view: { ...record.view, entries: next } }
+  }
+
   async function mvuUpdateRules(chat, card, target) {
     const worldBook = await worldBooks.bound(chat.cardPath, card, chat)
     const cardEntries = card?.character_book?.entries && typeof card.character_book.entries === 'object'
@@ -57,17 +79,55 @@ export function createPlayWorldBook({ worldBooks, readChatCard, poolEntries, rea
       return true
     })
     const options = { charName: card?.name, macroState: chat.macroState }
-    const entries = projectMvuNpcRegistration(enabledRules, { chat, target, projection: options })
-    if (!entries.some(entry => isWorldBookTemplateEntry(entry) || hasTavernHelperVariableMacro(entry.content))) {
-      return entries.map(entry => projectAgentContent(entry.content, options).agentText).filter(Boolean)
+    let entries = projectMvuNpcRegistration(enabledRules, { chat, target, projection: options })
+    const scripts = await activeRegexScripts(chat, card)
+    const regexApplied = applyWorldInfoRegexTemplates(entries, scripts)
+    const injectedScanTexts = []
+    if (regexApplied !== entries) {
+      const seed = createHash('sha256').update(JSON.stringify([
+        chat.id || chat.sessionId || '',
+        target?.messageId ?? chat.messages?.length ?? 0,
+        target?.swipeId ?? 0,
+        target?.message?.turn ?? 0,
+        'mvu-world-info-regex'
+      ])).digest('hex')
+      entries = regexApplied.map(entry => {
+        if (!entry.worldInfoRegexMatched) return entry
+        const evaluated = evaluateWorldInfoRegexEntry(entry.content, { random: entryRandom(seed, 'mvu-world-info-regex:' + entry.ref) })
+        injectedScanTexts.push(...evaluated.scanTexts)
+        return { ...entry, content: evaluated.text }
+      })
     }
-    // Render only settlement rules in a read-only projection. Never run ordinary
-    // worldbook controllers again or send failed templates to the model as code.
-    const projected = await projectWorldBookTemplates({ worldBook, selectedEntries: entries,
-      mvuUpdateOnly: true, includeConstants: true, runtime: await readOnlyTemplateRuntime(chat.sessionId),
-      globalVariables: await globalVariables(), chat, card, messageVariables: target?.variables })
-    if (projected.diagnostics.length) throw new Error('MVU 更新规则模板执行失败：' + projected.diagnostics.map(item => item.ref + ' (' + item.code + ')').join('、'))
-    return projected.renderedEntries.map(entry => entry.text)
+    let renderedRules
+    if (!entries.some(entry => isWorldBookTemplateEntry(entry) || hasTavernHelperVariableMacro(entry.content))) {
+      renderedRules = entries.map(entry => projectAgentContent(entry.content, options).agentText).filter(Boolean)
+    } else {
+      // Render only settlement rules in a read-only projection. Never run ordinary
+      // worldbook controllers again or send failed templates to the model as code.
+      const projected = await projectWorldBookTemplates({ worldBook, selectedEntries: entries,
+        mvuUpdateOnly: true, includeConstants: true, runtime: await readOnlyTemplateRuntime(chat.sessionId),
+        globalVariables: await globalVariables(), chat, card, messageVariables: target?.variables })
+      if (projected.diagnostics.length) throw new Error('MVU 更新规则模板执行失败：' + projected.diagnostics.map(item => item.ref + ' (' + item.code + ')').join('、'))
+      renderedRules = projected.renderedEntries.map(entry => entry.text)
+    }
+    if (injectedScanTexts.length) {
+      const pool = [...(worldBook?.view?.entries || []), ...cardEntries]
+      const recalled = recallWorldbookEntriesByScanTexts(pool, injectedScanTexts, {
+        excludeEntry: entry => isMvuUpdateEntry(entry) || entry.constant === true
+      })
+      if (recalled.length) {
+        const refText = [
+          '【本轮关联世界书设定（供变量结算参考，必须以世界书事实为准，不得编造）】',
+          ...recalled.map(entry => {
+            const title = String(entry.title || entry.comment || '').trim()
+            const body = projectAgentContent(entry.content, options).agentText.trim()
+            return title ? `### ${title}\n${body}` : body
+          })
+        ].join('\n\n')
+        renderedRules = [...renderedRules, refText]
+      }
+    }
+    return renderedRules
   }
   // An unreadable book has no known depth: callers then use the complete read.
   async function worldBookScanDepth(chat) {
@@ -78,9 +138,10 @@ export function createPlayWorldBook({ worldBooks, readChatCard, poolEntries, rea
   async function playWorldBook(chat, card) {
     const record = await worldBooks.bound(chat.cardPath, card, chat)
     const played = await withDeliveredBubbles(record, chat, cardBubbles, worldBooks)
-    if (!chat?.sessionId) return withGameNames(played, chat, card)
+    const scripts = await activeRegexScripts(chat, card)
+    if (!chat?.sessionId) return withWorldInfoRegexes(withGameNames(played, chat, card), scripts)
     const turn = Number(chat.messages?.findLast(message => message?.role === 'assistant')?.turn) || 0
-    return withGameNames(withPluginWorldbookEntries(played, await poolEntries({ gameId: chat.sessionId, turn })), chat, card)
+    return withWorldInfoRegexes(withGameNames(withPluginWorldbookEntries(played, await poolEntries({ gameId: chat.sessionId, turn })), chat, card), scripts)
   }
 
   return { playWorldBook, worldBookScanDepth, mvuUpdateRules }

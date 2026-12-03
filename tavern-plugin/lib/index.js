@@ -1950,7 +1950,7 @@ export async function apply(ctx) {
     }, {source:'foreground.capabilities',touchUpdatedAt:false,assertCurrent:options?.assertCurrent})
   })
   ctx.effect(() => () => foregroundCapabilities.dispose(), 'dsh-tavern: foreground capabilities')
-  const playCardSnapshots = createPlayCardSnapshots({ worldBooks, planner: contextPlanner, readCard: readChatCard, readLatestCard, writeChat, updateChat })
+  const playCardSnapshots = createPlayCardSnapshots({ worldBooks, planner: contextPlanner, readCard: readChatCard, readLatestCard, writeChat, updateChat, regexScripts: replyRegexScripts })
   const ensurePlayCardSnapshot = playCardSnapshots.ensure
   async function ensureNativeSystemPrefix(session, chat) {
     // Rebuilding the snapshot persists the complete Chat; a bounded history cannot.
@@ -2038,7 +2038,8 @@ export async function apply(ctx) {
       globalVariables: readPromptTemplateGlobalVariables, settings: async () => (await tavernExtensionSettings.read()).EjsTemplate
     },
     poolEntries: input => pluginApi.worldbookPoolEntries(input),
-    pluginScanTexts: async input => pluginApi?.worldbookScanTexts(input) ?? []
+    pluginScanTexts: async input => pluginApi?.worldbookScanTexts(input) ?? [],
+    regexScripts: replyRegexScripts
   })
   const cardLeftovers = createCardLeftovers({ dataRoot, profileData, castAssets, worldbookFiles: playWorldbooks.files, presentationObservers })
   const chatHistoryImporter = createChatHistoryImportService({

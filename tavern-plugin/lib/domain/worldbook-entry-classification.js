@@ -73,6 +73,7 @@ export function isStaticWorldbookSkillEntry(entry = {}) {
 /** Display-only templates can be read on demand. Unknown/effectful code and
  * variable settlement rules retain the original runtime delivery path. */
 export function isWorldbookRuntimeEntry(entry = {}) {
+  if (entry.worldInfoRegexMatched === true) return true
   const body = String(entry.content ?? '')
   return isMvuUpdateEntry(entry) || hasWorldbookPreprocessingSyntax(entry) ||
     hasRuntimeLabel(entry) ||

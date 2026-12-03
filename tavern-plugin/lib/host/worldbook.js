@@ -14,10 +14,10 @@ import { QUERY_LOREBOOK_TOOL } from '../domain/foreground-tools.js'
 
 export function installWorldbookHost(ctx, {
   directory, worldBooks, readChat, readHeader = readChat, readChatCard, getAgent, flushSession, getBackground,
-  projectCapabilities, templates, poolEntries, cardBubbles, pluginScanTexts, logger = console
+  projectCapabilities, templates, poolEntries, cardBubbles, pluginScanTexts, regexScripts, logger = console
 }) {
   const { playWorldBook, worldBookScanDepth, mvuUpdateRules } = createPlayWorldBook({
-    worldBooks, readChatCard, poolEntries, cardBubbles, readOnlyTemplateRuntime: templates.readOnlyRuntime,
+    worldBooks, readChatCard, poolEntries, cardBubbles, regexScripts, readOnlyTemplateRuntime: templates.readOnlyRuntime,
     globalVariables: templates.globalVariables
   })
   const project = createForegroundWorldbook({

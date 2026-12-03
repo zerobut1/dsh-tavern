@@ -4,6 +4,7 @@ import { createWorldbookAutoInjection, recentCompletedWorldbookTurns } from './w
 import { currentVirtualState, withdrawnEntryText, virtualEntriesVersion, virtualEntryVersion, virtualDependencyHash, virtualHash, virtualScope, virtualDependencyHasDynamicValue } from './worldbook-virtual-state.js'
 import { promptOrder } from './worldbook-activation.js'
 import { worldbookRandomState, hasWorldbookRandom, entryRandom } from './worldbook-random.js'
+import { evaluateWorldInfoRegexEntry } from './worldbook-regex.js'
 import { hasTavernHelperVariableMacro } from './tavern-helper-variable-macros.js'
 import { fingerprint, isMvuUpdateEntry, isWorldBookTemplateEntry, prepareTemplateWorldbook, projectWorldBookRequest, worldbookTemplatesEnabled } from './worldbook-recall.js'
 
@@ -104,7 +105,7 @@ export function createForegroundWorldbook({ bound, runtime, globalVariables, tem
             view: { ...worldBook.view, entries } }
         } else worldBook = initial.prepared
         if (!useTemplates) worldBook = { ...worldBook, templateActivationRequests: [], templateScopes: undefined,
-          view: { ...worldBook.view, entries: sourceEntries.filter(entry => !isWorldBookTemplateEntry(entry)) } }
+          view: { ...worldBook.view, entries: sourceEntries.filter(entry => !isWorldBookTemplateEntry(entry) || entry.worldInfoRegexMatched === true) } }
         const preparedActivations = [...(worldBook?.templateActivationRequests || []), ...unreadCharacterDesigns(worldBook, chat), ...(worldBook?.pluginActivationRequests || [])]
         const previousState = previous?.requestKey === executionKey ? (await previous.result).virtualState : undefined
         const executionChat = previousState ? { ...chat, worldBookVirtualState: previousState } : chat
@@ -166,14 +167,23 @@ async function projectNativeWorldbook({ worldBook, sourceEntries, chat, card, te
   }
   const staticEntries = promptOrder((worldBook?.view?.entries || []).filter(entry => entry.enabled !== false && classify(entry).kind === 'static-constant' && !isMvuUpdateEntry(entry)))
   const staticPrefix = staticEntries.map(entry => String((original.get(entry.ref) || entry).content ?? '')).join('\n\n')
-  const dynamicBook = { ...worldBook, view: { ...worldBook?.view, entries: activePoolEntries } }
-  const recalled = { worldBook: dynamicBook, chat: { ...chat, worldBookReads: {} }, card, turn, userText, userTextInHistory, scanText }
+  const turnRandomSeed = virtualHash([executionSeed, requestKey])
+  const regexInjectedScanTexts = []
+  const evaluatedPoolEntries = activePoolEntries.map(entry => {
+    if (!entry?.worldInfoRegexMatched || entry.enabled === false) return entry
+    const evaluated = evaluateWorldInfoRegexEntry(entry.content, { random: entryRandom(turnRandomSeed, 'world-info-regex:' + entry.ref) })
+    if (entry.constant === true) regexInjectedScanTexts.push(...evaluated.scanTexts)
+    return { ...entry, content: evaluated.text }
+  })
+  const effectiveScanText = [scanText, ...regexInjectedScanTexts].filter(Boolean).join('\n')
+  const dynamicBook = { ...worldBook, view: { ...worldBook?.view, entries: evaluatedPoolEntries } }
+  const recalled = { worldBook: dynamicBook, chat: { ...chat, worldBookReads: {} }, card, turn, userText, userTextInHistory, scanText: effectiveScanText }
   const { selectedEntries, toRender, projection: projected, activationRequests } = await projectWorldBookRequest({
     worldBook, recall: recalled, chat, runtime: templateRuntime, globalVariables: globals, preparedActivations, includeConstants: true,
-    randomSeed: virtualHash([executionSeed, requestKey]), renderCache, cacheReaders, signal,
+    randomSeed: turnRandomSeed, renderCache, cacheReaders, signal,
     select: entries => {
       const activated = new Set(entries.map(entry => entry.ref))
-      const selectedEntries = activePoolEntries.filter(entry => activated.has(entry.ref))
+      const selectedEntries = evaluatedPoolEntries.filter(entry => activated.has(entry.ref))
       // Opaque native controllers can modify projection-local macro/template scopes.
       // Their presence is a defined render occasion for otherwise pure readers.
       const hasNativeController = selectedEntries.some(entry => classify(entry).nativeFallback)
@@ -225,8 +235,8 @@ async function projectNativeWorldbook({ worldBook, sourceEntries, chat, card, te
   }
   const staticOptionalBook = { ...worldBook, view: { ...worldBook?.view,
     entries: (worldBook?.view?.entries || []).filter(entry => classify(entry).kind === 'static-skill' && isStaticWorldbookSkillEntry(entry)) } }
-  const titleInput = { worldBook: staticOptionalBook, chat, turn, userText, userTextInHistory, scanText, recentlyReadRefs, ignorePlaceholders: true,
-    random: entryRandom(virtualHash([executionSeed, requestKey]), 'title-hints') }
+  const titleInput = { worldBook: staticOptionalBook, chat, turn, userText, userTextInHistory, scanText: effectiveScanText, recentlyReadRefs, ignorePlaceholders: true,
+    random: entryRandom(turnRandomSeed, 'title-hints') }
   const automatic = await autoInjection?.project(titleInput, { ...autoInjection, entries: staticOptionalBook.view.entries, original,
     prior: chat.worldBookVirtualState?.scope === virtualState.scope ? chat.worldBookVirtualState.automatic : undefined })
   if (automatic) virtualState.automatic = automatic.state
