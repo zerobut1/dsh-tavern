@@ -22,6 +22,7 @@ const upstreamUnits = [
 const customUnits = [
   'persistent-status-view', 'helper-worldbook-creation', 'preset-editor',
   'inline-card-prose', 'script-display-layer', 'worldbook-regex',
+  'dynamic-import-script-identity',
 ]
 if (process.argv.length > 2) {
   console.error('同步单元测试使用固定清单，不接受临时文件或用例筛选。')

@@ -19169,7 +19169,7 @@ try { installTavernDisableEnterSend(); } catch (error) { /* 保持默认关闭�
 		function tavernStaticAssetShim() {
 			// Detached CSS assignments emit no observed attribute mutation. Scan added
 			// subtrees too, including descendants inserted through a DocumentFragment.
-			return '<script data-dsh-tavern-static-cache>(function(){if(window.__dshTavernStaticAssetUrl)return;function proxy(value,base){var source=typeof base==="string"?String(value):String(value||"");if(base&&source.indexOf("/api/dsh-tavern/")!==0&&/^(?:\\.{1,2}\\/|\\/)/.test(source))source=new URL(source,base).href;if(/^https:\\/\\//i.test(source))source="/api/dsh-tavern/static-assets?url="+encodeURIComponent(source)+(typeof base==="string"||/\\.[cm]?js(?:[?#]|$)/i.test(source)?"&host=3":"");return typeof base==="string"&&source.indexOf("/api/dsh-tavern/")===0?new URL(source,document.baseURI).href:source;}function css(value){return String(value||"").replace(/url\\(\\s*(?:(["\\\'])(https:\\/\\/[^"\\\']+)\\1|(https:\\/\\/[^"\\\')\\s]+))\\s*\\)/gi,function(_,quote,quoted,bare){quote=quote||"";return "url("+quote+proxy(quoted||bare)+quote+")";});}window.__dshTavernStaticAssetUrl=proxy;function mirror(value){var m=/^https:\\/\\/raw\\.githubusercontent\\.com\\/([^\\/?#]+)\\/([^\\/?#]+)\\/([^\\/?#]+)\\/([^#]+)$/i.exec(String(value||""));return m&&m[3]!=="refs"?"https://cdn.jsdelivr.net/gh/"+m[1]+"/"+m[2]+"@"+m[3]+"/"+m[4]:"";}function watchMedia(node){if(!node||node.__dshTavernMirror)return;node.__dshTavernMirror=true;node.addEventListener("error",function(){var next=mirror(String(node.currentSrc||node.getAttribute("src")||""));if(next)node.src=next;});}var MediaType=window.HTMLMediaElement,mediaSrc=MediaType&&Object.getOwnPropertyDescriptor(MediaType.prototype,"src");if(mediaSrc&&mediaSrc.set&&mediaSrc.get){try{Object.defineProperty(MediaType.prototype,"src",{configurable:mediaSrc.configurable,enumerable:mediaSrc.enumerable,get:mediaSrc.get,set:function(value){if(mirror(value))watchMedia(this);return mediaSrc.set.call(this,value);}});}catch(e){}}var nativeSet=Element.prototype.setAttribute;Element.prototype.setAttribute=function(name,value){var key=String(name||"").toLowerCase(),tag=String(this.tagName||"").toLowerCase();if(key==="src"&&/^(video|audio)$/.test(tag)&&mirror(value))watchMedia(this);if(!(key==="src"&&/^(video|audio|source|iframe|frame)$/.test(tag))&&(key==="src"||key==="poster"||(key==="href"&&tag==="link"))&&/^https:\\/\\//i.test(String(value||"")))value=proxy(value);else if(key==="style")value=css(value);return nativeSet.call(this,name,value);};var nativeGet=Element.prototype.getAttribute,PROXY="/api/dsh-tavern/static-assets?url=";Element.prototype.getAttribute=function(name){var value=nativeGet.call(this,name);if(typeof value!=="string"||value.indexOf(PROXY)!==0)return value;var key=String(name||"").toLowerCase();if(key!=="src"&&key!=="poster"&&key!=="href")return value;var raw=value.slice(PROXY.length),amp=raw.indexOf("&");if(amp>=0)raw=raw.slice(0,amp);try{return decodeURIComponent(raw);}catch(e){return value;}};[["HTMLImageElement","src"],["HTMLScriptElement","src"],["HTMLVideoElement","poster"],["HTMLLinkElement","href"]].forEach(function(row){var Type=window[row[0]],descriptor=Type&&Object.getOwnPropertyDescriptor(Type.prototype,row[1]);if(!descriptor||!descriptor.set||!descriptor.get)return;try{Object.defineProperty(Type.prototype,row[1],{configurable:descriptor.configurable,enumerable:descriptor.enumerable,get:descriptor.get,set:function(value){return descriptor.set.call(this,proxy(value));}});}catch(e){}});if(window.CSSStyleDeclaration&&CSSStyleDeclaration.prototype.setProperty){var nativeProperty=CSSStyleDeclaration.prototype.setProperty;CSSStyleDeclaration.prototype.setProperty=function(name,value,priority){return nativeProperty.call(this,name,css(value),priority);};}function rewriteNode(node){if(!node||node.nodeType!==1)return;if(/^(video|audio)$/i.test(node.tagName)&&mirror(nativeGet.call(node,"src")))watchMedia(node);["src","poster"].forEach(function(name){if(name==="src"&&/^(video|audio|source|iframe|frame)$/i.test(node.tagName))return;var value=node.getAttribute&&nativeGet.call(node,name);if(/^https:\\/\\//i.test(String(value||"")))nativeSet.call(node,name,proxy(value));});if(String(node.tagName||"").toLowerCase()==="link"){var href=nativeGet.call(node,"href");if(/^https:\\/\\//i.test(String(href||"")))nativeSet.call(node,"href",proxy(href));}var style=node.getAttribute&&nativeGet.call(node,"style");if(style&&/https:\\/\\//i.test(style)){var next=css(style);if(next!==style)nativeSet.call(node,"style",next);}}new MutationObserver(function(records){records.forEach(function(record){if(record.type!=="childList"){rewriteNode(record.target);return;}Array.prototype.forEach.call(record.addedNodes,function(node){if(node.nodeType!==1)return;rewriteNode(node);Array.prototype.forEach.call(node.querySelectorAll("[src],[href],[poster],[style]"),rewriteNode);});});}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:["src","href","poster","style"]});})();<\/script>';
+			return '<script data-dsh-tavern-static-cache>(function(){if(window.__dshTavernStaticAssetUrl)return;function proxy(value,base){var source=typeof base==="string"?String(value):String(value||"");if(base&&source.indexOf("/api/dsh-tavern/")!==0&&/^(?:\\.{1,2}\\/|\\/)/.test(source))source=new URL(source,base).href;if(/^https:\\/\\//i.test(source))source="/api/dsh-tavern/static-assets?url="+encodeURIComponent(source)+(typeof base==="string"||/\\.[cm]?js(?:[?#]|$)/i.test(source)?"&host=3":"");if(typeof base==="string"&&source.indexOf("/api/dsh-tavern/")===0){var resolved=new URL(source,document.baseURI).href;if(resolved.indexOf("#")<0){var matched=String((new Error()).stack||"").match(/dsh-tavern-script:([^\\s):]+)/);var tag=matched?matched[1]:(typeof window.__dshTavernHelperCallingScriptId==="function"?encodeURIComponent(String(window.__dshTavernHelperCallingScriptId()||"")):"");if(tag&&tag!=="__dsh_official_mvu__")resolved+="#dsh-tavern-script:"+tag;}return resolved;}return source;}function css(value){return String(value||"").replace(/url\\(\\s*(?:(["\\\'])(https:\\/\\/[^"\\\']+)\\1|(https:\\/\\/[^"\\\')\\s]+))\\s*\\)/gi,function(_,quote,quoted,bare){quote=quote||"";return "url("+quote+proxy(quoted||bare)+quote+")";});}window.__dshTavernStaticAssetUrl=proxy;function mirror(value){var m=/^https:\\/\\/raw\\.githubusercontent\\.com\\/([^\\/?#]+)\\/([^\\/?#]+)\\/([^\\/?#]+)\\/([^#]+)$/i.exec(String(value||""));return m&&m[3]!=="refs"?"https://cdn.jsdelivr.net/gh/"+m[1]+"/"+m[2]+"@"+m[3]+"/"+m[4]:"";}function watchMedia(node){if(!node||node.__dshTavernMirror)return;node.__dshTavernMirror=true;node.addEventListener("error",function(){var next=mirror(String(node.currentSrc||node.getAttribute("src")||""));if(next)node.src=next;});}var MediaType=window.HTMLMediaElement,mediaSrc=MediaType&&Object.getOwnPropertyDescriptor(MediaType.prototype,"src");if(mediaSrc&&mediaSrc.set&&mediaSrc.get){try{Object.defineProperty(MediaType.prototype,"src",{configurable:mediaSrc.configurable,enumerable:mediaSrc.enumerable,get:mediaSrc.get,set:function(value){if(mirror(value))watchMedia(this);return mediaSrc.set.call(this,value);}});}catch(e){}}var nativeSet=Element.prototype.setAttribute;Element.prototype.setAttribute=function(name,value){var key=String(name||"").toLowerCase(),tag=String(this.tagName||"").toLowerCase();if(key==="src"&&/^(video|audio)$/.test(tag)&&mirror(value))watchMedia(this);if(!(key==="src"&&/^(video|audio|source|iframe|frame)$/.test(tag))&&(key==="src"||key==="poster"||(key==="href"&&tag==="link"))&&/^https:\\/\\//i.test(String(value||"")))value=proxy(value);else if(key==="style")value=css(value);return nativeSet.call(this,name,value);};var nativeGet=Element.prototype.getAttribute,PROXY="/api/dsh-tavern/static-assets?url=";Element.prototype.getAttribute=function(name){var value=nativeGet.call(this,name);if(typeof value!=="string"||value.indexOf(PROXY)!==0)return value;var key=String(name||"").toLowerCase();if(key!=="src"&&key!=="poster"&&key!=="href")return value;var raw=value.slice(PROXY.length),amp=raw.indexOf("&");if(amp>=0)raw=raw.slice(0,amp);try{return decodeURIComponent(raw);}catch(e){return value;}};[["HTMLImageElement","src"],["HTMLScriptElement","src"],["HTMLVideoElement","poster"],["HTMLLinkElement","href"]].forEach(function(row){var Type=window[row[0]],descriptor=Type&&Object.getOwnPropertyDescriptor(Type.prototype,row[1]);if(!descriptor||!descriptor.set||!descriptor.get)return;try{Object.defineProperty(Type.prototype,row[1],{configurable:descriptor.configurable,enumerable:descriptor.enumerable,get:descriptor.get,set:function(value){return descriptor.set.call(this,proxy(value));}});}catch(e){}});if(window.CSSStyleDeclaration&&CSSStyleDeclaration.prototype.setProperty){var nativeProperty=CSSStyleDeclaration.prototype.setProperty;CSSStyleDeclaration.prototype.setProperty=function(name,value,priority){return nativeProperty.call(this,name,css(value),priority);};}function rewriteNode(node){if(!node||node.nodeType!==1)return;if(/^(video|audio)$/i.test(node.tagName)&&mirror(nativeGet.call(node,"src")))watchMedia(node);["src","poster"].forEach(function(name){if(name==="src"&&/^(video|audio|source|iframe|frame)$/i.test(node.tagName))return;var value=node.getAttribute&&nativeGet.call(node,name);if(/^https:\\/\\//i.test(String(value||"")))nativeSet.call(node,name,proxy(value));});if(String(node.tagName||"").toLowerCase()==="link"){var href=nativeGet.call(node,"href");if(/^https:\\/\\//i.test(String(href||"")))nativeSet.call(node,"href",proxy(href));}var style=node.getAttribute&&nativeGet.call(node,"style");if(style&&/https:\\/\\//i.test(style)){var next=css(style);if(next!==style)nativeSet.call(node,"style",next);}}new MutationObserver(function(records){records.forEach(function(record){if(record.type!=="childList"){rewriteNode(record.target);return;}Array.prototype.forEach.call(record.addedNodes,function(node){if(node.nodeType!==1)return;rewriteNode(node);Array.prototype.forEach.call(node.querySelectorAll("[src],[href],[poster],[style]"),rewriteNode);});});}).observe(document.documentElement,{subtree:true,childList:true,attributes:true,attributeFilter:["src","href","poster","style"]});})();<\/script>';
 		}
 
 		function tavernIconDependencies() {
@@ -35490,7 +35490,7 @@ function installTavernWorldbookCreationApi(options) {
 				identity: function () {
 					let eventId = activeHostEventId;
 					if (!eventId && stickyHostEventId && Date.now() < stickyHostEventUntil) eventId = stickyHostEventId;
-					return { eventId: eventId, scriptId: currentScript().id, lifecycleRevision: Number(state.lifecycleRevision) || 0 };
+					return { eventId: eventId, scriptId: callingScript().id, lifecycleRevision: Number(state.lifecycleRevision) || 0 };
 				},
 				listen: function (receive) { addEventListener("message", receive); },
 				onContext: async function (result, method) {
@@ -35606,7 +35606,7 @@ function installTavernWorldbookCreationApi(options) {
                 } });
                 const stage = { getTavernHelperWorldbook: "worldbook-read", loadTavernWorldInfo: "worldbook-read", updateTavernHelperPrompts: "prompt-write", updateTavernHelperMessages: "message-write", updateTavernHelperVariables: "variable-write" }[method];
                 const pending = transport.request(method, args, requestIdentity);
-                return stage ? initializationTiming.wait(stage, pending, requestIdentity?.scriptId || currentScript().id) : pending;
+                return stage ? initializationTiming.wait(stage, pending, requestIdentity?.scriptId || callingScript().id) : pending;
             };
 			// Persistence receipts belong to the script that issued the write. A
 			// different script's event must not drain this entire shared sandbox.
@@ -35714,7 +35714,21 @@ function installTavernWorldbookCreationApi(options) {
 				h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
 				return 4294967296 * (2097151 & h2) + (h1 >>> 0);
 			}
-			function buttonEvent(name, scriptId) { return String(scriptId || callingScript().id) + "_" + stringHash(String(name || "")); }
+			function buttonEvent(name, scriptId) {
+				const label = String(name || "");
+				if (scriptId) return String(scriptId) + "_" + stringHash(label);
+				const stackId = errorScriptId(new Error());
+				if (stackId && scriptsById[stackId]) return stackId + "_" + stringHash(label);
+				const current = currentScript();
+				if (label && !(current.buttons || []).some(function (button) { return button && button.name === label; })) {
+					const owners = scriptList.filter(function (script) {
+						return script && script.buttonsEnabled !== false && Array.isArray(script.buttons)
+							&& script.buttons.some(function (button) { return button && button.name === label; });
+					});
+					if (owners.length === 1) return owners[0].id + "_" + stringHash(label);
+				}
+				return current.id + "_" + stringHash(label);
+			}
 			function reportSubscriptions() {
 				postToHost({
 					type: "dsh-tavern-helper-subscriptions",
@@ -35739,7 +35753,7 @@ function installTavernWorldbookCreationApi(options) {
                 if (!["message", "chat", "character", "global", "script"].includes(value.type)) throw Object.assign(new Error("尚未支持的变量作用域: " + value.type), { code: "TAVERN_CAPABILITY_UNSUPPORTED" });
 				if (value.type === "message") {
 					if (value.message_id === undefined || value.message_id === null || value.message_id === "latest") value.message_id = currentId();
-				} else if (value.type === "script" && !value.script_id) value.script_id = currentScript().id;
+				} else if (value.type === "script" && !value.script_id) value.script_id = callingScript().id;
 				return value;
 			}
             const messagesFor = modules.createMessageReader({ context: () => state, currentId, copy, readMessage });
@@ -35799,10 +35813,10 @@ function installTavernWorldbookCreationApi(options) {
 				};
 			}
 
-			window.getScriptId = function () { return currentScript().id; };
-			window.getScriptName = function () { return currentScript().name; };
-			window.getScriptInfo = function () { return currentScript().info; };
-			window.replaceScriptInfo = function (value) { currentScript().info = String(value || ""); };
+			window.getScriptId = function () { return callingScript().id; };
+			window.getScriptName = function () { return callingScript().name; };
+			window.getScriptInfo = function () { return callingScript().info; };
+			window.replaceScriptInfo = function (value) { callingScript().info = String(value || ""); };
 			function replaceButtons(script, buttons) {
 				script.buttons = copy(Array.isArray(buttons) ? buttons : []);
 				reportSubscriptions();
@@ -35911,7 +35925,7 @@ function installTavernWorldbookCreationApi(options) {
 			// The executor can be inside a callback itself, so it finishes its own
 			// MESSAGE_SENT work inline instead of waiting for another host event.
 			window.createChatMessages = modules.createMessageCreator({context: () => state, copy, request: call,
-				scope: () => currentScript().id,
+				scope: () => callingScript().id,
 				emitSent: officialMvuEnabled ? id => events.emit("MESSAGE_SENT", id) : undefined});
             window.getWorldbookNames = function () { return (state.worldbookNames || []).concat(state.worldbook?.name ? [state.worldbook.name] : []); };
 			window.getCharWorldbookNames = function () { return { primary: state.worldbook && state.worldbook.name || null, additional: [] }; };
@@ -36086,6 +36100,7 @@ function installTavernWorldbookCreationApi(options) {
 				resolve();
 			};
 			window.__dshTavernHelperSetCurrentScript = function (scriptId) { if (scriptsById[String(scriptId)]) currentScriptId = String(scriptId); };
+			window.__dshTavernHelperCallingScriptId = function () { return callingScript().id; };
 			// jQuery defers $(fn) until after module evaluation. Capture ownership at
 			// registration, before the loader advances to the next card script.
 			if (window.jQuery && window.jQuery.fn && typeof window.jQuery.fn.ready === "function") {
@@ -36162,7 +36177,7 @@ function installTavernWorldbookCreationApi(options) {
 			};
 			window.submitTavernInput = function (text) { return call("submitTavernHelperInput", { text: String(text || "") }); };
             const backgroundModel = modules.installBackgroundModel({ window: window, request: call, context: function () { return state; } });
-			facade = modules.installFacade({ projectMvuSettings: backgroundModel.projectMvuSettings, normalizeMvuSettings: backgroundModel.normalizeMvuSettings, readGlobalRegexes: function () { return regexGroups().global.map(rawRegex); }, installCompatibility: modules.installCompatibility, installContext: modules.installContext, currentScript: currentScript, post: transport.post, createChatData: modules.createChatData, readMessage:readMessage, readCharacter:readCharacter, createLocalVariables: modules.createLocalVariables, window: window, copy: copy, request: call, context: function () { return state; },
+			facade = modules.installFacade({ projectMvuSettings: backgroundModel.projectMvuSettings, normalizeMvuSettings: backgroundModel.normalizeMvuSettings, readGlobalRegexes: function () { return regexGroups().global.map(rawRegex); }, installCompatibility: modules.installCompatibility, installContext: modules.installContext, currentScript: callingScript, post: transport.post, createChatData: modules.createChatData, readMessage:readMessage, readCharacter:readCharacter, createLocalVariables: modules.createLocalVariables, window: window, copy: copy, request: call, context: function () { return state; },
 				Popup: modules.createPopup({ document: window.document, parent: parent, token: token }) });
             modules.installUtilities(window);
             modules.installEventApi(window);
@@ -36428,8 +36443,14 @@ function installTavernWorldbookCreationApi(options) {
             // Change only the projection version, not the pinned source hash.
             source = String(source).replace(/(\/api\/dsh-tavern\/remote-assets\/[^\s"'`<>?]+)\?host=[12]\b/g, "$1?host=3");
 			// WebKit can give srcdoc modules an about:srcdoc resolution base.
-			source = source.replace(/(\b(?:from|import)\s*)(["'])(\/api\/dsh-tavern\/(?:remote-assets\/|static-assets\?)[^"'\r\n]+)\2/g,
-				(match, prefix, quote, url) => document.baseURI ? prefix + quote + new URL(url, document.baseURI).href + quote : match);
+			const scriptHash = scriptId && scriptId !== "__dsh_official_mvu__" ? "#dsh-tavern-script:" + encodeURIComponent(String(scriptId)) : "";
+			source = source.replace(/(\b(?:from|import)\s*(?:\(\s*)?)(["'])(\/api\/dsh-tavern\/(?:remote-assets\/|static-assets\?)[^"'\r\n]+)\2/g,
+				(match, prefix, quote, url) => {
+					if (!document.baseURI) return match;
+					let resolved = new URL(url, document.baseURI).href;
+					if (scriptHash && resolved.indexOf("#") < 0) resolved += scriptHash;
+					return prefix + quote + resolved + quote;
+				});
 			// Card pages may declare a lexical `$` that shadows window.jQuery.
 			// Bind the managed MVU module to its runtime dependency, not page globals.
 			if (scriptId === "__dsh_official_mvu__") {
@@ -36483,7 +36504,8 @@ function installTavernWorldbookCreationApi(options) {
 					if (error) reject(error); else resolve();
 				}
 				function onError(event) {
-					if (String(event.filename || "").startsWith("dsh-tavern-script:") && event.filename !== sourceUrl) return;
+					const eventScriptTag = String(event.filename || "").match(/dsh-tavern-script:([^\s):]+)/);
+					if (eventScriptTag && ("dsh-tavern-script:" + eventScriptTag[1]) !== sourceUrl) return;
 					const message = String(event.error && event.error.message || event.message || "");
 					if (/Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(message)) finish(loadFailure({ message: message }));
 					else finish(event.error || new Error(event.message || "人物卡模块或依赖加载失败"));

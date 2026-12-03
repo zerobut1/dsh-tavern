@@ -117,7 +117,7 @@
 				identity: function () {
 					let eventId = activeHostEventId;
 					if (!eventId && stickyHostEventId && Date.now() < stickyHostEventUntil) eventId = stickyHostEventId;
-					return { eventId: eventId, scriptId: currentScript().id, lifecycleRevision: Number(state.lifecycleRevision) || 0 };
+					return { eventId: eventId, scriptId: callingScript().id, lifecycleRevision: Number(state.lifecycleRevision) || 0 };
 				},
 				listen: function (receive) { addEventListener("message", receive); },
 				onContext: async function (result, method) {
@@ -233,7 +233,7 @@
                 } });
                 const stage = { getTavernHelperWorldbook: "worldbook-read", loadTavernWorldInfo: "worldbook-read", updateTavernHelperPrompts: "prompt-write", updateTavernHelperMessages: "message-write", updateTavernHelperVariables: "variable-write" }[method];
                 const pending = transport.request(method, args, requestIdentity);
-                return stage ? initializationTiming.wait(stage, pending, requestIdentity?.scriptId || currentScript().id) : pending;
+                return stage ? initializationTiming.wait(stage, pending, requestIdentity?.scriptId || callingScript().id) : pending;
             };
 			// Persistence receipts belong to the script that issued the write. A
 			// different script's event must not drain this entire shared sandbox.
@@ -341,7 +341,21 @@
 				h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
 				return 4294967296 * (2097151 & h2) + (h1 >>> 0);
 			}
-			function buttonEvent(name, scriptId) { return String(scriptId || callingScript().id) + "_" + stringHash(String(name || "")); }
+			function buttonEvent(name, scriptId) {
+				const label = String(name || "");
+				if (scriptId) return String(scriptId) + "_" + stringHash(label);
+				const stackId = errorScriptId(new Error());
+				if (stackId && scriptsById[stackId]) return stackId + "_" + stringHash(label);
+				const current = currentScript();
+				if (label && !(current.buttons || []).some(function (button) { return button && button.name === label; })) {
+					const owners = scriptList.filter(function (script) {
+						return script && script.buttonsEnabled !== false && Array.isArray(script.buttons)
+							&& script.buttons.some(function (button) { return button && button.name === label; });
+					});
+					if (owners.length === 1) return owners[0].id + "_" + stringHash(label);
+				}
+				return current.id + "_" + stringHash(label);
+			}
 			function reportSubscriptions() {
 				postToHost({
 					type: "dsh-tavern-helper-subscriptions",
@@ -366,7 +380,7 @@
                 if (!["message", "chat", "character", "global", "script"].includes(value.type)) throw Object.assign(new Error("尚未支持的变量作用域: " + value.type), { code: "TAVERN_CAPABILITY_UNSUPPORTED" });
 				if (value.type === "message") {
 					if (value.message_id === undefined || value.message_id === null || value.message_id === "latest") value.message_id = currentId();
-				} else if (value.type === "script" && !value.script_id) value.script_id = currentScript().id;
+				} else if (value.type === "script" && !value.script_id) value.script_id = callingScript().id;
 				return value;
 			}
             const messagesFor = modules.createMessageReader({ context: () => state, currentId, copy, readMessage });
@@ -426,10 +440,10 @@
 				};
 			}
 
-			window.getScriptId = function () { return currentScript().id; };
-			window.getScriptName = function () { return currentScript().name; };
-			window.getScriptInfo = function () { return currentScript().info; };
-			window.replaceScriptInfo = function (value) { currentScript().info = String(value || ""); };
+			window.getScriptId = function () { return callingScript().id; };
+			window.getScriptName = function () { return callingScript().name; };
+			window.getScriptInfo = function () { return callingScript().info; };
+			window.replaceScriptInfo = function (value) { callingScript().info = String(value || ""); };
 			function replaceButtons(script, buttons) {
 				script.buttons = copy(Array.isArray(buttons) ? buttons : []);
 				reportSubscriptions();
@@ -538,7 +552,7 @@
 			// The executor can be inside a callback itself, so it finishes its own
 			// MESSAGE_SENT work inline instead of waiting for another host event.
 			window.createChatMessages = modules.createMessageCreator({context: () => state, copy, request: call,
-				scope: () => currentScript().id,
+				scope: () => callingScript().id,
 				emitSent: officialMvuEnabled ? id => events.emit("MESSAGE_SENT", id) : undefined});
             window.getWorldbookNames = function () { return (state.worldbookNames || []).concat(state.worldbook?.name ? [state.worldbook.name] : []); };
 			window.getCharWorldbookNames = function () { return { primary: state.worldbook && state.worldbook.name || null, additional: [] }; };
@@ -713,6 +727,7 @@
 				resolve();
 			};
 			window.__dshTavernHelperSetCurrentScript = function (scriptId) { if (scriptsById[String(scriptId)]) currentScriptId = String(scriptId); };
+			window.__dshTavernHelperCallingScriptId = function () { return callingScript().id; };
 			// jQuery defers $(fn) until after module evaluation. Capture ownership at
 			// registration, before the loader advances to the next card script.
 			if (window.jQuery && window.jQuery.fn && typeof window.jQuery.fn.ready === "function") {
@@ -789,7 +804,7 @@
 			};
 			window.submitTavernInput = function (text) { return call("submitTavernHelperInput", { text: String(text || "") }); };
             const backgroundModel = modules.installBackgroundModel({ window: window, request: call, context: function () { return state; } });
-			facade = modules.installFacade({ projectMvuSettings: backgroundModel.projectMvuSettings, normalizeMvuSettings: backgroundModel.normalizeMvuSettings, readGlobalRegexes: function () { return regexGroups().global.map(rawRegex); }, installCompatibility: modules.installCompatibility, installContext: modules.installContext, currentScript: currentScript, post: transport.post, createChatData: modules.createChatData, readMessage:readMessage, readCharacter:readCharacter, createLocalVariables: modules.createLocalVariables, window: window, copy: copy, request: call, context: function () { return state; },
+			facade = modules.installFacade({ projectMvuSettings: backgroundModel.projectMvuSettings, normalizeMvuSettings: backgroundModel.normalizeMvuSettings, readGlobalRegexes: function () { return regexGroups().global.map(rawRegex); }, installCompatibility: modules.installCompatibility, installContext: modules.installContext, currentScript: callingScript, post: transport.post, createChatData: modules.createChatData, readMessage:readMessage, readCharacter:readCharacter, createLocalVariables: modules.createLocalVariables, window: window, copy: copy, request: call, context: function () { return state; },
 				Popup: modules.createPopup({ document: window.document, parent: parent, token: token }) });
             modules.installUtilities(window);
             modules.installEventApi(window);

@@ -170,8 +170,14 @@
             // Change only the projection version, not the pinned source hash.
             source = String(source).replace(/(\/api\/dsh-tavern\/remote-assets\/[^\s"'`<>?]+)\?host=[12]\b/g, "$1?host=3");
 			// WebKit can give srcdoc modules an about:srcdoc resolution base.
-			source = source.replace(/(\b(?:from|import)\s*)(["'])(\/api\/dsh-tavern\/(?:remote-assets\/|static-assets\?)[^"'\r\n]+)\2/g,
-				(match, prefix, quote, url) => document.baseURI ? prefix + quote + new URL(url, document.baseURI).href + quote : match);
+			const scriptHash = scriptId && scriptId !== "__dsh_official_mvu__" ? "#dsh-tavern-script:" + encodeURIComponent(String(scriptId)) : "";
+			source = source.replace(/(\b(?:from|import)\s*(?:\(\s*)?)(["'])(\/api\/dsh-tavern\/(?:remote-assets\/|static-assets\?)[^"'\r\n]+)\2/g,
+				(match, prefix, quote, url) => {
+					if (!document.baseURI) return match;
+					let resolved = new URL(url, document.baseURI).href;
+					if (scriptHash && resolved.indexOf("#") < 0) resolved += scriptHash;
+					return prefix + quote + resolved + quote;
+				});
 			// Card pages may declare a lexical `$` that shadows window.jQuery.
 			// Bind the managed MVU module to its runtime dependency, not page globals.
 			if (scriptId === "__dsh_official_mvu__") {
@@ -225,7 +231,8 @@
 					if (error) reject(error); else resolve();
 				}
 				function onError(event) {
-					if (String(event.filename || "").startsWith("dsh-tavern-script:") && event.filename !== sourceUrl) return;
+					const eventScriptTag = String(event.filename || "").match(/dsh-tavern-script:([^\s):]+)/);
+					if (eventScriptTag && ("dsh-tavern-script:" + eventScriptTag[1]) !== sourceUrl) return;
 					const message = String(event.error && event.error.message || event.message || "");
 					if (/Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(message)) finish(loadFailure({ message: message }));
 					else finish(event.error || new Error(event.message || "人物卡模块或依赖加载失败"));
