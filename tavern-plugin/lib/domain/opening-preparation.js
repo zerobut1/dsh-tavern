@@ -201,6 +201,12 @@ export function createOpeningPreparation({ readCard, worldBooks, generate, gener
     dispose() { generations.dispose(); drafts.clear() },
     async callRuntime(id, method, args = {}) {
       const draft = requireDraft(id)
+      if (method === 'getTavernHelperContext') {
+        // Each greeting preview starts a fresh runtime. Select its actual swipe
+        // and read the current draft before MVU or the wizard reads variables.
+        if (args.openingId) this.select(id, args.openingId)
+        return { context: projectTavernHelperContext(draft.chat) }
+      }
       if (method === 'stopTavernHelperGeneration') return { stopped: generations.stop(draft.chat.sessionId, args.generationId, { generationToken: args.generationToken, pending: args.pending }) }
       if (method === 'stopAllTavernHelperGeneration') return { stopped: true, generationIds: generations.stopAll(draft.chat.sessionId, args.pendingGenerations) }
       if (method === 'generateTavernHelperRaw' || method === 'generateTavernHelper') {
@@ -279,14 +285,74 @@ export function createOpeningPreparation({ readCard, worldBooks, generate, gener
         return { updated: true, context: runtimeContext(draft) }
       }
       if (!draft.runtimeEnabled) throw new Error('准备页脚本运行时未初始化')
+      if (method === 'createTavernHelperWorldbook') {
+        const bookName = String(args.name || '').trim()
+        if (!bookName) throw new Error('世界书名称不能为空')
+        if (typeof worldBooks.import !== 'function') throw new Error('当前宿主不支持创建世界书')
+        if (!draft.compatWorldbooks) draft.compatWorldbooks = new Map()
+        const catalog = typeof worldBooks.catalog === 'function' ? await worldBooks.catalog() : { standalone: [], embedded: [] }
+        const existing = [...(catalog.standalone || []), ...(catalog.embedded || [])].find(item =>
+          String(item?.name || item?.displayName || '').trim() === bookName
+        )
+        const bindIfStandalone = async source => {
+          if (args.bindToCard === false || !draft.cardPath || source?.kind !== 'standalone' || typeof worldBooks.bind !== 'function') return
+          const info = typeof worldBooks.get === 'function' ? await worldBooks.get(source).catch(() => null) : null
+          if (info?.globalEnabled === true) return
+          await worldBooks.bind(draft.cardPath, source)
+        }
+        if (existing) {
+          const source = existing.source || (existing.kind === 'standalone' && existing.path ? { kind: 'standalone', path: existing.path } : null)
+          if (source) {
+            draft.compatWorldbooks.set(bookName, source)
+            await bindIfStandalone(source)
+          }
+          return { created: false, existed: true, name: String(existing.name || existing.displayName || bookName).trim(), path: existing.path || null }
+        }
+        const empty = { name: bookName, entries: {} }
+        const entries = Array.isArray(args.entries) && args.entries.length
+          ? updateWorldBookDocument(empty, { operations: replaceTavernHelperWorldbookOperations(inspectWorldBookDocument(empty), args.entries) }).document
+          : empty
+        const imported = await worldBooks.import({
+          name: bookName.endsWith('.json') ? bookName : `${bookName}.json`,
+          text: JSON.stringify(exportSillyTavernWorldBook(entries), null, 2)
+        })
+        if (imported?.path) {
+          const source = { kind: 'standalone', path: imported.path }
+          draft.compatWorldbooks.set(bookName, source)
+          await bindIfStandalone(source)
+        }
+        return { created: true, updated: true, name: String(imported?.name || bookName).trim(), path: imported?.path || null }
+      }
       if (method === 'loadTavernWorldInfo') return { worldInfo: exportSillyTavernWorldBook(draft.document) }
       if (method === 'getTavernHelperWorldbook') {
+        const compatSource = args.name && args.name !== 'current' ? draft.compatWorldbooks?.get(String(args.name).trim()) : null
+        if (compatSource && typeof worldBooks.get === 'function') {
+          const loaded = await worldBooks.get(compatSource)
+          const worldbook = loaded?.view ? projectTavernHelperWorldbook(loaded.view) : null
+          if (!worldbook) return { worldbook: null, named: true }
+          const version = tavernHelperWorldbookVersion(worldbook.entries)
+          return { worldbook: args.knownVersion === version ? { name: worldbook.name, version, unchanged: true } : { ...worldbook, version }, named: true }
+        }
         const worldbook = draft.document ? projectTavernHelperWorldbook(inspectWorldBookDocument(draft.document)) : null
         if (!worldbook) return { worldbook }
         const version = tavernHelperWorldbookVersion(worldbook.entries)
         return { worldbook: args.knownVersion === version ? { name: worldbook.name, version, unchanged: true } : { ...worldbook, version } }
       }
       if (method === 'patchTavernHelperWorldbook') {
+        const compatSource = args.name && args.name !== 'current' ? draft.compatWorldbooks?.get(String(args.name).trim()) : null
+        if (compatSource && typeof worldBooks.mutate === 'function') {
+          let before = []
+          const updated = await worldBooks.mutate(compatSource, current => {
+            before = projectTavernHelperWorldbook(current.view).entries
+            if (tavernHelperWorldbookVersion(before) !== String(args.patch?.version ?? '')) throw new Error('世界书已被其他操作修改，请重新读取后重试')
+            const nextEntries = patchTavernHelperWorldbookEntries(before, args.patch)
+            const operations = replaceTavernHelperWorldbookOperations(current.view, nextEntries)
+            if (!operations.length) return
+            return updateWorldBookDocument(current.document, { operations })
+          })
+          const projected = projectTavernHelperWorldbook(updated.view)
+          return { updated: true, worldbook: { name: projected.name, version: tavernHelperWorldbookVersion(projected.entries), ...tavernHelperWorldbookChanges(before, projected.entries) } }
+        }
         if (!draft.document) throw new Error('当前人物卡没有绑定世界书')
         const before = projectTavernHelperWorldbook(inspectWorldBookDocument(draft.document)).entries
         if (tavernHelperWorldbookVersion(before) !== String(args.patch?.version ?? '')) throw new Error('世界书已被其他操作修改，请重新读取后重试')
@@ -295,6 +361,19 @@ export function createOpeningPreparation({ readCard, worldBooks, generate, gener
         return { updated: true, worldbook: { name: result.worldbook.name, version: tavernHelperWorldbookVersion(after), ...tavernHelperWorldbookChanges(before, after) } }
       }
       if (method === 'replaceTavernHelperWorldbook') {
+        const compatSource = args.name && args.name !== 'current' ? draft.compatWorldbooks?.get(String(args.name).trim()) : null
+        if (compatSource && typeof worldBooks.mutate === 'function') {
+          const updated = await worldBooks.mutate(compatSource, current => {
+            const before = projectTavernHelperWorldbook(current.view).entries
+            if (args.expectedEntries !== undefined && JSON.stringify(before) !== JSON.stringify(args.expectedEntries)) {
+              throw new Error('世界书已被其他操作修改，请重新读取后重试')
+            }
+            const operations = replaceTavernHelperWorldbookOperations(current.view, args.entries)
+            if (!operations.length) return
+            return updateWorldBookDocument(current.document, { operations })
+          })
+          return { updated: true, worldbook: projectTavernHelperWorldbook(updated.view) }
+        }
         const result = await this.replaceWorldbook(id, args.entries, args.expectedEntries)
         return { updated: true, worldbook: result.worldbook }
       }

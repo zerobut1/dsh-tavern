@@ -732,6 +732,12 @@ export function createTavernScriptHostAdapter(options = {}) {
     const version = scriptWorldbookVersion(updated)
     const revision = Number(resolved.chat?._storageRevision)
     const mergedView = changed ? { ...updated.view, entries: [...updated.view.entries, ...plugins] } : resolved.record.view
+    const isChatWorldbook = resolved.record.source?.kind === 'standalone'
+      && resolved.chat?.chatWorldbookSource?.kind === 'standalone'
+      && resolved.chat.chatWorldbookSource.path === resolved.record.source.path
+    if (!resolved.transaction && changed && resolved.named && !isChatWorldbook && !resolved.record.localChatId && resolved.record.source?.kind === 'standalone') {
+      await bindStandaloneToCard(resolved.chat, resolved.record.source)
+    }
     if (!resolved.transaction && !resolved.named && changed && Number.isFinite(revision)) {
       writtenWorldbooks.set(str(sessionId), { key: worldbookWriteKey(updated), revision, version, record: { ...updated, view: mergedView } })
     }
@@ -1066,6 +1072,15 @@ export function createTavernScriptHostAdapter(options = {}) {
     return book.path ? { kind: 'standalone', path: book.path } : null
   }
 
+  async function bindStandaloneToCard(chat, source) {
+    if (!chat?.cardPath || source?.kind !== 'standalone' || typeof options.worldBooks?.bind !== 'function') return
+    const info = typeof options.worldBooks.get === 'function'
+      ? await options.worldBooks.get(source).catch(() => null)
+      : null
+    if (info?.globalEnabled === true) return
+    await options.worldBooks.bind(chat.cardPath, source)
+  }
+
   async function createWorldbook(sessionId, name, entries, expectedLifecycleRevision, eventId, opts = {}) {
     settlement.assertEvent(sessionId, eventId)
     if (settlement.has(str(sessionId))) throw new Error('MVU 结算事务不能创建世界书')
@@ -1084,14 +1099,16 @@ export function createTavernScriptHostAdapter(options = {}) {
       const allBooks = await listAllWorldbooks()
       const existing = findWorldbookByName(allBooks, bookName)
       if (existing) {
+        const locator = locatorOfBook(existing)
+        if (locator) compatNamedWorldbooks.set(bookName, locator)
         if (!opts?.overwrite) {
+          if (opts?.bindToCard !== false && locator?.kind === 'standalone') await bindStandaloneToCard(latest, locator)
           return { created: false, existed: true, name: str(existing.name || existing.displayName || bookName).trim(), path: existing.path || null }
         }
-        const locator = locatorOfBook(existing)
         if (locator && typeof options.worldBooks.replaceNative === 'function') {
           await options.worldBooks.replaceNative(locator, stDoc)
-          compatNamedWorldbooks.set(bookName, locator)
           writtenWorldbooks.delete(str(sessionId))
+          if (opts?.bindToCard !== false && locator.kind === 'standalone') await bindStandaloneToCard(latest, locator)
           return { created: true, updated: true, name: str(existing.name || existing.displayName || bookName).trim(), path: existing.path || null }
         }
       }
@@ -1099,7 +1116,11 @@ export function createTavernScriptHostAdapter(options = {}) {
         name: bookName.endsWith('.json') ? bookName : `${bookName}.json`,
         text: JSON.stringify(stDoc, null, 2),
       })
-      if (imported?.path) compatNamedWorldbooks.set(bookName, { kind: 'standalone', path: imported.path })
+      if (imported?.path) {
+        const locator = { kind: 'standalone', path: imported.path }
+        compatNamedWorldbooks.set(bookName, locator)
+        if (opts?.bindToCard !== false) await bindStandaloneToCard(latest, locator)
+      }
       writtenWorldbooks.delete(str(sessionId))
       return {
         created: true,

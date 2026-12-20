@@ -18,7 +18,7 @@ export function installWorldbookHost(ctx, {
   projectCapabilities, templates, poolEntries, worldbookGates, onWorldbookGateError, cardBubbles, pluginScanTexts, readRegexScripts = () => [], resolveWorldbookBudget, logger = console
 }) {
   const { playWorldBook, worldBookScanDepth, mvuUpdateRules } = createPlayWorldBook({
-    worldBooks, readChatCard, poolEntries, worldbookGates, onWorldbookGateError, cardBubbles, readOnlyTemplateRuntime: templates.readOnlyRuntime,
+    worldBooks, readChatCard, poolEntries, worldbookGates, onWorldbookGateError, cardBubbles, readRegexScripts, readOnlyTemplateRuntime: templates.readOnlyRuntime,
     globalVariables: templates.globalVariables
   })
   const project = createForegroundWorldbook({

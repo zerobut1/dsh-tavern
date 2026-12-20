@@ -163,7 +163,7 @@ export function createTemplateHandlers(deps) {
         args?.entries,
         args?.expectedLifecycleRevision,
         args?.eventId,
-        { overwrite: args?.overwrite === true }
+        { overwrite: args?.overwrite === true, bindToCard: args?.bindToCard !== false }
       )
     },
     async rebindTavernHelperWorldbooks(args) {

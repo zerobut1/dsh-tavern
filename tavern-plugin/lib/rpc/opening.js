@@ -3,11 +3,14 @@ import { openingInitializationPayload } from '../domain/opening-transport.js'
 // Opening selection and game start requests.
 // `deps` carries the services ../index.js builds; dispatchMethod routes by method name.
 export function createOpeningHandlers(deps) {
-  const { ensureNativeOpening, fullTemplateRuntime, getCardOpenings, openingPreparation,
+  const { applySessionOpeningCommand, ensureNativeOpening, fullTemplateRuntime, getCardOpenings, openingPreparation,
     beginOpeningPreparation, requestPerformance, runtimePresets, startChat, switchSessionOpening, str } = deps
   return {
     async switchSessionOpening(args) {
       return await switchSessionOpening(args?.sessionId, args)
+    },
+    async applySessionOpeningCommand(args) {
+      return await applySessionOpeningCommand(args?.sessionId, args)
     },
     async callOpeningRuntime(args) {
       return await openingPreparation.callRuntime(args && args.id, args && args.method, args && args.args)

@@ -7,6 +7,7 @@ import { worldbookRandomState, hasWorldbookRandom, entryRandom } from './worldbo
 import { hasTavernHelperVariableMacro } from './tavern-helper-variable-macros.js'
 import { fingerprint, isMvuCodeEntry, isMvuUpdateEntry, isWorldBookTemplateEntry, prepareTemplateWorldbook, projectWorldBookRequest, worldbookTemplatesEnabled } from './worldbook-recall.js'
 import { applyWorldbookRegex } from './tavern-regex-display.js'
+import { evaluateWorldInfoRegexEntry, hasDynamicWorldInfoRegexOutput } from './worldbook-regex.js'
 import { needsPromptBudget } from './runtime-presets.js'
 
 /** Persist only preprocessing differences. Original bodies stay authoritative in
@@ -157,12 +158,27 @@ export function createForegroundWorldbook({ bound, runtime, globalVariables, tem
  * most once per request, including activation convergence and empty outputs. */
 async function projectNativeWorldbook({ worldBook, sourceEntries, chat, card, templateRuntime, globals, preparedActivations, randomState, turn, turnMacros, requestKey, userText, userTextInHistory, scanText, recentlyReadRefs, recentLookupTurns, signal, regexOptions, autoInjection }) {
   const original = new Map(sourceEntries.map(entry => [entry.ref, entry]))
+  const { regexScripts, regexVersion } = regexOptions
+  const hasWorldbookRegex = Boolean(regexVersion)
+  const dynamicRegexReplaced = new Map()
+  if (hasWorldbookRegex) {
+    for (const entry of worldBook?.view?.entries || []) {
+      if (!entry || entry.enabled === false || typeof entry.content !== 'string' || !entry.content) continue
+      const replaced = applyWorldbookRegex(entry.content, regexOptions)
+      if (replaced !== entry.content && hasDynamicWorldInfoRegexOutput(replaced)) {
+        dynamicRegexReplaced.set(entry.ref, replaced)
+      }
+    }
+  }
   const classifyCache = new Map()
   const classify = entry => {
     const key = entry?.ref
     if (key !== undefined && classifyCache.has(key)) return classifyCache.get(key)
     const type = classifyWorldbookEntry(original.get(key) || entry)
-    const resolved = virtualDependencyHasDynamicValue(type, chat, card, globals) ? { ...type, nativeFallback: true, occasion: 'request' } : type
+    let resolved = virtualDependencyHasDynamicValue(type, chat, card, globals) ? { ...type, nativeFallback: true, occasion: 'request' } : type
+    if (key !== undefined && dynamicRegexReplaced.has(key)) {
+      resolved = { ...resolved, kind: 'dynamic', dynamic: true, nativeFallback: true, occasion: 'request' }
+    }
     if (key !== undefined) classifyCache.set(key, resolved)
     return resolved
   }
@@ -185,13 +201,13 @@ async function projectNativeWorldbook({ worldBook, sourceEntries, chat, card, te
     if (!visibleRefs.has(ref) || !dynamicRefs.has(ref)) delete virtualState.entries[ref]
   }
   const renderCache = new Map()
-  const { regexScripts, regexVersion } = regexOptions
   const deferredRegex = new Set()
   // Persisted per-request projections prevent random/side-effect resampling after
   // an executor restart. Versions and the game scope were validated above.
   for (const [ref, snapshot] of Object.entries(virtualState.entries)) {
     if (snapshot.requestKey !== requestKey) continue
     const receipt = snapshot.projection ?? { text: snapshot.text, activationRequests: [] }
+    if (receipt.frozenOutput === true && (snapshot.regexVersion || '') !== regexVersion) continue
     // An old receipt with only the *output* of a different rule cannot be
     // reversed. Pure readers can render afresh; never rerun a controller.
     if (receipt.beforeRegex === undefined && cacheReaders.has(ref) && !receipt.effectful) continue
@@ -200,7 +216,6 @@ async function projectNativeWorldbook({ worldBook, sourceEntries, chat, card, te
     renderCache.set(ref, receipt.beforeRegex === undefined && priorVersion
       ? { ...receipt, regexVersion: priorVersion } : receipt)
   }
-  const hasWorldbookRegex = Boolean(regexVersion)
   const projectStaticText = content => {
     const raw = staticWorldbookContent(content)
     return hasWorldbookRegex ? applyWorldbookRegex(raw, regexOptions) : raw
@@ -212,16 +227,26 @@ async function projectNativeWorldbook({ worldBook, sourceEntries, chat, card, te
     return hasWorldbookRegex ? text.trim() : text
   }).filter(text => text.trim())
   const staticPrefix = staticTexts.join('\n\n')
-  const dynamicBook = { ...worldBook, view: { ...worldBook?.view, entries: activePoolEntries } }
+  const turnRandomSeed = virtualHash([executionSeed, requestKey])
+  const regexInjectedScanTexts = []
+  const evaluatedPoolEntries = dynamicRegexReplaced.size === 0 ? activePoolEntries : activePoolEntries.map(entry => {
+    const replaced = dynamicRegexReplaced.get(entry.ref)
+    if (replaced === undefined || entry.enabled === false) return entry
+    const evaluated = evaluateWorldInfoRegexEntry(replaced, { random: entryRandom(turnRandomSeed, 'world-info-regex:' + entry.ref) })
+    if (entry.constant === true) regexInjectedScanTexts.push(...evaluated.scanTexts)
+    return { ...entry, content: evaluated.text, worldInfoRegexEvaluated: true }
+  })
+  const effectiveScanText = [scanText, ...regexInjectedScanTexts].filter(Boolean).join('\n')
+  const dynamicBook = { ...worldBook, view: { ...worldBook?.view, entries: evaluatedPoolEntries } }
   // Dynamic/tail entries follow ST condition-driven evaluation (no 10-turn static cooldown);
   // deactivated snapshots exit virtualState.entries below as soon as they stop matching.
-  const recalled = { worldBook: dynamicBook, chat: { ...chat, worldBookReads: {} }, card, turn, userText, userTextInHistory, scanText }
+  const recalled = { worldBook: dynamicBook, chat: { ...chat, worldBookReads: {} }, card, turn, userText, userTextInHistory, scanText: effectiveScanText }
   const { selectedEntries, toRender, projection: projected, activationRequests, diagnostics: activationDiagnostics = [], scanSources = [] } = await projectWorldBookRequest({
     worldBook, recall: recalled, chat, runtime: templateRuntime, globalVariables: globals, preparedActivations, includeConstants: true,
-    randomSeed: virtualHash([executionSeed, requestKey]), now: randomState.now, turnMacros, renderCache, cacheReaders, regexOptions,
+    randomSeed: turnRandomSeed, now: randomState.now, turnMacros, renderCache, cacheReaders, regexOptions,
     select: entries => {
       const activated = new Set(entries.map(entry => entry.ref))
-      const selectedEntries = activePoolEntries.filter(entry => activated.has(entry.ref))
+      const selectedEntries = evaluatedPoolEntries.filter(entry => activated.has(entry.ref))
       // Opaque native controllers can modify projection-local macro/template scopes.
       // Their presence is a defined render occasion for otherwise pure readers.
       const hasNativeController = selectedEntries.some(entry => classify(entry).nativeFallback)
@@ -262,7 +287,7 @@ async function projectNativeWorldbook({ worldBook, sourceEntries, chat, card, te
     // undefined remains reserved for legacy snapshots with unknown input.
     const projection = receipt && receipt.beforeRegex === receipt.text && typeof receipt.text === 'string'
       ? { ...receipt, beforeRegex: null } : receipt
-    const searchableOnly = type.channel !== 'tail' && !isWorldbookRuntimeEntry(sourceEntry) && projection?.helperVariableMacros !== true
+    const searchableOnly = type.channel !== 'tail' && !dynamicRegexReplaced.has(entry.ref) && !isWorldbookRuntimeEntry(sourceEntry) && projection?.helperVariableMacros !== true
     virtualState.entries[entry.ref] = { contextText, withdrawn, version: virtualEntryVersion(sourceEntry), ...(regexVersion ? { regexVersion } : {}), text, renderHash, requestKey,
       dependencyHash: virtualDependencyHash(type, chat, card, globals), projection, ...(searchableOnly ? { searchableOnly: true } : {}) }
     if (contextText && previous?.renderHash !== renderHash) changed.push({ ...output, ref: entry.ref, text: contextText, renderHash })
@@ -271,7 +296,7 @@ async function projectNativeWorldbook({ worldBook, sourceEntries, chat, card, te
     const snapshot = virtualState.entries[entry.ref]
     if (!snapshot) continue
     const sourceEntry = original.get(entry.ref) || entry
-    const searchableOnly = classify(entry).channel !== 'tail' && !isWorldbookRuntimeEntry(sourceEntry) && snapshot.projection?.helperVariableMacros !== true
+    const searchableOnly = classify(entry).channel !== 'tail' && !dynamicRegexReplaced.has(entry.ref) && !isWorldbookRuntimeEntry(sourceEntry) && snapshot.projection?.helperVariableMacros !== true
     if (searchableOnly) snapshot.searchableOnly = true
     else delete snapshot.searchableOnly
   }
@@ -297,8 +322,8 @@ async function projectNativeWorldbook({ worldBook, sourceEntries, chat, card, te
   }
   const staticOptionalBook = { ...worldBook, view: { ...worldBook?.view,
     entries: (worldBook?.view?.entries || []).filter(entry => classify(entry).kind === 'static-skill' && isStaticWorldbookSkillEntry(entry)) } }
-  const titleInput = { worldBook: staticOptionalBook, chat, turn, userText, userTextInHistory, scanText, recentlyReadRefs, recentLookupTurns, ignorePlaceholders: true,
-    random: entryRandom(virtualHash([executionSeed, requestKey]), 'title-hints'),
+  const titleInput = { worldBook: staticOptionalBook, chat, turn, userText, userTextInHistory, scanText: effectiveScanText, recentlyReadRefs, recentLookupTurns, ignorePlaceholders: true,
+    random: entryRandom(turnRandomSeed, 'title-hints'),
     ...(hasWorldbookRegex ? { regexScripts, charName: regexOptions.charName, userName: regexOptions.userName, macroState: chat?.macroState } : {}) }
   const automatic = await autoInjection?.project(titleInput, { ...autoInjection, entries: staticOptionalBook.view.entries, original,
     prior: chat.worldBookVirtualState?.scope === virtualState.scope ? chat.worldBookVirtualState.automatic : undefined })
@@ -313,7 +338,7 @@ async function projectNativeWorldbook({ worldBook, sourceEntries, chat, card, te
     source: source || 'auto',
     ...(epoch ? { epoch } : {})
   }))
-  const runtimeChanged = changed.filter(output => !tailRefs.has(output.ref) && (isWorldbookRuntimeEntry(original.get(output.ref) || {}) || hasProjectedHelperVariables(output)))
+  const runtimeChanged = changed.filter(output => !tailRefs.has(output.ref) && (dynamicRegexReplaced.has(output.ref) || isWorldbookRuntimeEntry(original.get(output.ref) || {}) || hasProjectedHelperVariables(output)))
   const refs = [...new Set([
     ...changed.filter(output => !original.get(output.ref)?.constant).map(output => output.ref),
     ...tailOutputs.filter(output => !original.get(output.ref)?.constant).map(output => output.ref),

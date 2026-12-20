@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { projectAgentContent, projectAgentMessageText } from './runtime-content-projection.js'
 import { historyScanDepth, matchesWorldBookKeywords, worldBookSettings } from './worldbook-activation.js'
 import { extractMvuStoryText } from './mvu-background-settlement.js'
@@ -11,6 +12,8 @@ import { isIdentityOnlyEntry, withIdentityNames } from './worldbook-entry-classi
 import { cardWritesTo, deliveredBubbleEntries, unmarkedBubbleTitle } from './dialogue-bubbles.js'
 import { currentVariableSnapshot } from './read-variables.js'
 import { projectWorldbookEntriesWithGates } from './worldbook-gate.js'
+import { entryRandom } from './worldbook-random.js'
+import { applyWorldInfoRegexTemplates, evaluateWorldInfoRegexEntry, recallWorldbookEntriesByScanTexts } from './worldbook-regex.js'
 
 // An entry that only names the player or the card reads as plain text with this game's names: constants stay in the
 // fixed prefix, non-constants enter static auto-injection and static files, and a rename refreshes them on the next request.
@@ -224,7 +227,7 @@ export function selectMvuSettlementRules(entries, { chat = {}, target, worldBook
 
 // The world book a game plays with, as the background and recall read it. cardBubbles(cardPath): the card's
 // 对话气泡, 'on' | 'off' | null (card-stage-settings.js cardBubbleChoice).
-export function createPlayWorldBook({ worldBooks, readChatCard, poolEntries = async () => [], worldbookGates = async () => [], onWorldbookGateError, readOnlyTemplateRuntime, globalVariables = async () => ({}), cardBubbles = async () => null }) {
+export function createPlayWorldBook({ worldBooks, readChatCard, poolEntries = async () => [], worldbookGates = async () => [], onWorldbookGateError, readRegexScripts = () => [], readOnlyTemplateRuntime, globalVariables = async () => ({}), cardBubbles = async () => null }) {
   async function applyGates(entries, { chat, card, stage, statData }) {
     if (!Array.isArray(entries) || !entries.length || typeof worldbookGates !== 'function') {
       return { entries, changed: false }
@@ -249,19 +252,61 @@ export function createPlayWorldBook({ worldBooks, readChatCard, poolEntries = as
     const statData = target?.variables?.stat_data ?? currentVariableSnapshot(chat).snapshot ?? null
     const { entries: gatedEntries } = await applyGates(combinedEntries, { chat, card, stage: 'settlement', statData })
     const options = { charName: card?.name, macroState: chat.macroState }
-    const entries = selectMvuSettlementRules(gatedEntries, {
+    let entries = selectMvuSettlementRules(gatedEntries, {
       chat, target, worldBook, projection: options
     })
-    if (!entries.some(entry => isWorldBookTemplateEntry(entry) || hasTavernHelperVariableMacro(entry.content))) {
-      return entries.map(entry => projectAgentContent(entry.content, options).agentText).filter(Boolean)
+    const scripts = await Promise.resolve(readRegexScripts(chat)).catch(() => [])
+    const regexApplied = applyWorldInfoRegexTemplates(entries, scripts, {
+      charName: card?.name,
+      userName: chat?.macroState?.userName,
+      macroState: chat?.macroState
+    })
+    const injectedScanTexts = []
+    if (regexApplied !== entries) {
+      const seed = createHash('sha256').update(JSON.stringify([
+        chat.id || chat.sessionId || '',
+        target?.messageId ?? chat.messages?.length ?? 0,
+        target?.swipeId ?? 0,
+        target?.message?.turn ?? 0,
+        'mvu-world-info-regex'
+      ])).digest('hex')
+      entries = regexApplied.map(entry => {
+        if (!entry.worldInfoRegexMatched) return entry
+        const evaluated = evaluateWorldInfoRegexEntry(entry.content, { random: entryRandom(seed, 'mvu-world-info-regex:' + entry.ref) })
+        injectedScanTexts.push(...evaluated.scanTexts)
+        return { ...entry, content: evaluated.text }
+      })
     }
-    // Render only settlement rules in a read-only projection. Never run ordinary
-    // worldbook controllers again or send failed templates to the model as code.
-    const projected = await projectWorldBookTemplates({ worldBook, selectedEntries: entries,
-      mvuUpdateOnly: true, includeConstants: true, runtime: await readOnlyTemplateRuntime(chat.sessionId),
-      globalVariables: await globalVariables(), chat, card, messageVariables: target?.variables })
-    if (projected.diagnostics.length) throw new Error('MVU 更新规则模板执行失败：' + projected.diagnostics.map(item => item.ref + ' (' + item.code + ')').join('、'))
-    return projected.renderedEntries.map(entry => entry.text)
+    let renderedRules
+    if (!entries.some(entry => isWorldBookTemplateEntry(entry) || hasTavernHelperVariableMacro(entry.content))) {
+      renderedRules = entries.map(entry => projectAgentContent(entry.content, options).agentText).filter(Boolean)
+    } else {
+      // Render only settlement rules in a read-only projection. Never run ordinary
+      // worldbook controllers again or send failed templates to the model as code.
+      const projected = await projectWorldBookTemplates({ worldBook, selectedEntries: entries,
+        mvuUpdateOnly: true, includeConstants: true, runtime: await readOnlyTemplateRuntime(chat.sessionId),
+        globalVariables: await globalVariables(), chat, card, messageVariables: target?.variables })
+      if (projected.diagnostics.length) throw new Error('MVU 更新规则模板执行失败：' + projected.diagnostics.map(item => item.ref + ' (' + item.code + ')').join('、'))
+      renderedRules = projected.renderedEntries.map(entry => entry.text)
+    }
+    if (injectedScanTexts.length) {
+      const pool = [...(worldBook?.view?.entries || []), ...cardEntries]
+      const recalled = recallWorldbookEntriesByScanTexts(pool, injectedScanTexts, {
+        excludeEntry: entry => isMvuUpdateEntry(entry) || entry.constant === true
+      })
+      if (recalled.length) {
+        const refText = [
+          '【本轮关联世界书设定（供变量结算参考，必须以世界书事实为准，不得编造）】',
+          ...recalled.map(entry => {
+            const title = String(entry.title || entry.comment || '').trim()
+            const body = projectAgentContent(entry.content, options).agentText.trim()
+            return title ? `### ${title}\n${body}` : body
+          })
+        ].join('\n\n')
+        renderedRules = [...renderedRules, refText]
+      }
+    }
+    return renderedRules
   }
   // An unreadable book has no known depth: callers then use the complete read.
   async function worldBookScanDepth(chat) {

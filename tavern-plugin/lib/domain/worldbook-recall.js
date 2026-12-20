@@ -12,6 +12,7 @@ import { activateWorldBook, promptOrder, worldBookSettings } from './worldbook-a
 import { isMvuCodeEntry, isMvuUpdateEntry } from './worldbook-mvu-entry.js'
 import { applyTemplateStateChanges } from './template-state-patch.js'
 import { applyWorldbookRegex, hasWorldbookRegexScripts, replayWorldbookRegex } from './tavern-regex-display.js'
+import { hasDynamicWorldInfoRegexOutput } from './worldbook-regex.js'
 
 const READ_COOLDOWN_TURNS = 10
 
@@ -205,7 +206,9 @@ export function constantWorldBookContext(input = {}) {
     if (!content.trim() || isMvuUpdateEntry(entry) || isMvuCodeEntry(entry) || isWorldBookTemplateEntry(entry) || hasTavernHelperVariableMacro(content) || hasWorldbookRandom(content) || hasWorldbookStateReads(content)) return false
     if (entry.constant !== true) return false
     if (worldBookChannel(entry) === 'tail') return false
-    return !hasRegex || textOf(entry) !== ''
+    if (!hasRegex) return true
+    const rendered = textOf(entry)
+    return rendered !== '' && !hasDynamicWorldInfoRegexOutput(rendered)
   }))
   const texts = entries.map(textOf).filter(Boolean)
   return {
@@ -407,7 +410,7 @@ export async function projectWorldBookTemplates(input = {}) {
     const rawBody = str(entry.foregroundCapability === true ? entry.content : input.randomOutputs?.[entry.ref] ?? (projected ? projected.agentText : result.text))
     const helperVariableMacros = entry.foregroundCapability !== true && hasTavernHelperVariableMacro(rawBody)
     const afterHelper = helperVariableMacros ? renderHelperMacros(rawBody) : rawBody
-    const shouldApplyRegex = entry.foregroundCapability !== true && input.randomOutputs?.[entry.ref] === undefined
+    const shouldApplyRegex = entry.foregroundCapability !== true && entry.worldInfoRegexEvaluated !== true && input.randomOutputs?.[entry.ref] === undefined
     const text = (shouldApplyRegex ? applyWorldbookRegex(afterHelper, regexOptions) : afterHelper).trim()
     if (entry.foregroundCapability !== true) input.renderCache?.set(entry.ref, {
       text, ...(shouldApplyRegex ? { beforeRegex: afterHelper } : { frozenOutput: true }),
