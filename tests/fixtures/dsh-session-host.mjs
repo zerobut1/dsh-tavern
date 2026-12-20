@@ -9,6 +9,7 @@ await import('./host-session-patch-preload.mjs')
 // dependency in its node_modules. An explicit boot target selects another host.
 // The plugin link is resolved only without one: a checkout that was never installed has no link.
 function resolveHostRequire() {
+  if (process.env.TAVERN_PROJECT_UNIT_TEST === '1') return createRequire(new URL('../../package.json', import.meta.url))
   if (process.env.DSH_BOOT_MODULE) return createRequire(process.env.DSH_BOOT_MODULE)
   const pluginRequire = createRequire(new URL('../../tavern-plugin/package.json', import.meta.url))
   return createRequire(pluginRequire.resolve('@deepseek-ai/dsh-tools'))

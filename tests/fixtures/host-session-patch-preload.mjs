@@ -4,9 +4,9 @@
 // The dedicated installer test verifies unpatched rejection itself, so skip there.
 // 补丁不分 DSH 版本，这里也不按版本跳过：锚点漂移时直接抛错，而不是让
 // 用真实 Session 的用例以难以定位的方式失败。
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { createRequire, registerHooks } from 'node:module'
-import { join, sep } from 'node:path'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const APPLIED = Symbol.for('dsh-tavern.host-session-patch-preload.v1')
@@ -35,7 +35,15 @@ export async function applyHostSessionPatch() {
   const task = (async () => {
     const { prepareExpandedPatch } = await import('../../tavern-plugin/lib/domain/host-session-patch.js')
     let runtimeRoot
-    if (process.env.DSH_BOOT_MODULE) {
+    if (process.env.TAVERN_PROJECT_UNIT_TEST === '1') {
+      runtimeRoot = fileURLToPath(new URL('../../', import.meta.url))
+      const projectRequire = createRequire(new URL('../../package.json', import.meta.url))
+      const { devDependencies } = projectRequire('./package.json')
+      for (const name of Object.keys(devDependencies).filter(name => name.startsWith('@deepseek-ai/'))) {
+        const resolved = relative(realpathSync(runtimeRoot), realpathSync(projectRequire.resolve(name)))
+        if (resolved.startsWith('..') || isAbsolute(resolved)) throw new Error('单元测试依赖必须安装在项目内：' + name)
+      }
+    } else if (process.env.DSH_BOOT_MODULE) {
       try {
         const bootRequire = createRequire(process.env.DSH_BOOT_MODULE)
         runtimeRoot = rootFromSessionFile(bootRequire.resolve('@deepseek-ai/dsh-session'))
