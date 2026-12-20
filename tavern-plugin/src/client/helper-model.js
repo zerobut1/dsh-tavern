@@ -173,6 +173,27 @@ function installTavernBackgroundModel({ window, request, context }) {
         }
         return { ...next, 额外模型解析配置:restored };
     }
-    return { projectMvuSettings, normalizeMvuSettings };
+    // Official MVU can also read card-level `[config_override]` entries from the bound
+    // worldbook and switch 更新方式 to 额外模型解析. When the host already settles this
+    // chat, project 更新方式 back to 随AI输出 for the official runtime without mutating
+    // the stored worldbook or dropping other compatibility overrides.
+    function projectMvuWorldInfo(document, official = false) {
+        if (!official || !hostSettles() || !document || typeof document !== 'object') return document;
+        const entries = document.entries;
+        if (!entries || typeof entries !== 'object') return document;
+        let nextEntries = null;
+        for (const [key, entry] of Object.entries(entries)) {
+            if (!entry || typeof entry !== 'object' || entry.disable !== true) continue;
+            if (typeof entry.comment !== 'string' || entry.comment.trim().toLowerCase() !== '[config_override]') continue;
+            if (typeof entry.content !== 'string') continue;
+            let parsed;
+            try { parsed = JSON.parse(entry.content); } catch (_) { continue; }
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.更新方式 !== '额外模型解析') continue;
+            if (!nextEntries) nextEntries = Array.isArray(entries) ? entries.slice() : { ...entries };
+            nextEntries[key] = { ...entry, content: JSON.stringify({ ...parsed, 更新方式: '随AI输出' }) };
+        }
+        return nextEntries ? { ...document, entries: nextEntries } : document;
+    }
+    return { projectMvuSettings, normalizeMvuSettings, projectMvuWorldInfo };
 
 }

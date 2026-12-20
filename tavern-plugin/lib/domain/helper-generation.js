@@ -30,17 +30,7 @@ async function helperRoute(context, sampling, config) {
 /** Compile actual DSH card/preset/worldbook context without Session writes. */
 export async function generateHelper(config, context) {
   validateHelperGenerateConfig(config)
-  const document = context.presetSnapshot?.compatibilityPresetDocument || {}
-  const sampling = { ...config.custom_api }
-  for (const [key, fallback] of [['temperature', document.temperature], ['max_tokens', document.openai_max_tokens ?? document.max_completion_tokens ?? document.max_tokens]]) {
-    const value = sampling[key] ?? (key === 'max_tokens' ? sampling.max_completion_tokens : undefined)
-    if (value === 'unset') delete sampling[key]
-    else if (value === undefined || value === 'same_as_preset') {
-      if (fallback === undefined) delete sampling[key]
-      else sampling[key] = fallback
-    } else sampling[key] = value
-  }
-  delete sampling.max_completion_tokens
+  const sampling = resolveCustomApiSampling(config.custom_api, context.presetSnapshot?.compatibilityPresetDocument, { inheritPresetDefaults: true })
   const route = await helperRoute(context, helperSampling(sampling), config)
   const ordered_prompts = await compileHelperGenerate(config, { ...context, ...route })
   return generateHelperRaw({ ordered_prompts, custom_api: sampling }, { ...context, route })
@@ -97,7 +87,7 @@ export async function generateHelperRaw(config, context) {
   const explicitUser = config.ordered_prompts.includes('user_input')
   const withHistory = config.ordered_prompts.includes('chat_history')
   const selected = limit === 'all' ? history : limit === 0 ? [] : history.slice(-limit)
-  const sampling = helperSampling(config.custom_api)
+  const sampling = helperSampling(resolveCustomApiSampling(config.custom_api, context.presetSnapshot?.compatibilityPresetDocument || chat?.runtimePresetSnapshot?.compatibilityPresetDocument))
   const route = context.route ?? await helperRoute(context, sampling, config)
   const world = worldBook && rawWorldContextNeeded(config) ? await helperGenerationWorld({ worldBook, chat, card, history: selected, userInput: config.user_input || '', injects, loadWorldbookTemplates, signal }) : null
   signal?.throwIfAborted()
@@ -147,6 +137,25 @@ export async function generateHelperRaw(config, context) {
   if (!explicitUser && !withHistory) append('user', config.user_input || '')
   if (!messages.length) throw new Error('generateRaw 提示词不能为空')
   return await callModel({ sessionId, messages, system: '', ...sampling, ...(route.selection ? { selection: route.selection } : {}) })
+}
+
+// Tavern Helper custom_api accepts 'unset' and 'same_as_preset' sentinels for sampling values.
+function resolveCustomApiSampling(customApi, presetDocument, { inheritPresetDefaults = false } = {}) {
+  const sampling = customApi && typeof customApi === 'object' ? { ...customApi } : {}
+  const document = presetDocument && typeof presetDocument === 'object' ? presetDocument : {}
+  for (const [key, fallback] of [
+    ['temperature', document.temperature],
+    ['max_tokens', document.openai_max_tokens ?? document.max_completion_tokens ?? document.max_tokens]
+  ]) {
+    const value = sampling[key] ?? (key === 'max_tokens' ? sampling.max_completion_tokens : undefined)
+    if (value === 'unset') delete sampling[key]
+    else if (value === 'same_as_preset' || (inheritPresetDefaults && value === undefined)) {
+      if (fallback == null) delete sampling[key]
+      else sampling[key] = fallback
+    } else if (value !== undefined) sampling[key] = value
+  }
+  delete sampling.max_completion_tokens
+  return sampling
 }
 
 // Connection/model fields are intentionally ignored: selection belongs to the host.

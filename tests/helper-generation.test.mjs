@@ -291,3 +291,24 @@ test('extra model connection and credentials cannot override host routing', asyn
     await assert.rejects(generateHelperCompletion({ messages: [{ role: 'user', content: 'hello' }], ...extra }, { callModel: () => assert.fail('invalid request') }))
   }
 })
+
+test('generateRaw accepts unset and same_as_preset sampling sentinels without bypassing range checks', async () => {
+  const requests = []
+  const callModel = async value => { requests.push(value); return 'ok' }
+  await generateHelperRaw(
+    { ordered_prompts: [{ role: 'user', content: 'hello' }], custom_api: { temperature: 'unset', max_tokens: 'same_as_preset' } },
+    { callModel }
+  )
+  assert.equal(Object.hasOwn(requests[0], 'temperature'), false)
+  assert.equal(Object.hasOwn(requests[0], 'maxTokens'), false)
+  await generateHelperRaw(
+    { ordered_prompts: [{ role: 'user', content: 'hello' }], custom_api: { temperature: 'same_as_preset', max_tokens: 'unset' } },
+    { callModel, chat: { runtimePresetSnapshot: { compatibilityPresetDocument: { temperature: 0.7 } } } }
+  )
+  assert.equal(requests[1].temperature, 0.7)
+  assert.equal(Object.hasOwn(requests[1], 'maxTokens'), false)
+  await assert.rejects(
+    generateHelperRaw({ ordered_prompts: [{ role: 'user', content: 'hello' }], custom_api: { temperature: 2.5 } }, { callModel: () => assert.fail('invalid request') }),
+    /temperature 必须在 0 到 2 之间/
+  )
+})

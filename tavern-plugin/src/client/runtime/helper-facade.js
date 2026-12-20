@@ -792,6 +792,10 @@
 			window.SillyTavern = Object.freeze(sillyTavern);
 			const officialMvuContext = Object.freeze(Object.create(sillyTavern, {
 				extensionSettings: { value: settingsView(true) },
+				loadWorldInfo: { value: async function (name) {
+					const document = await sillyTavern.loadWorldInfo.call(this, name);
+					return options.projectMvuWorldInfo ? options.projectMvuWorldInfo(document, true) : document;
+				} },
 				getContext: { value: () => officialMvuContext }
 			}));
 			window.__dshTavernOfficialMvuContext = officialMvuContext;

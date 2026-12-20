@@ -106,3 +106,34 @@ test('only the official MVU core sees the host settlement mode override', () => 
     assert.equal(officialSettings.更新方式, '额外模型解析')
   } finally { dom.window.close() }
 })
+
+test('only the official MVU core projects worldbook [config_override] 更新方式 under host settlement', () => {
+  const dom = new JSDOM('<body></body>')
+  let context = { mvuSettlement: 'host' }
+  const bridge = install({ window: dom.window, context: () => context })
+  try {
+    const rawContent = JSON.stringify({
+      更新方式: '额外模型解析',
+      兼容性: { 更新到聊天变量: true, sendas不视为user消息: true },
+      额外模型解析配置: { 启用自动请求: true }
+    })
+    const worldInfo = {
+      entries: {
+        0: { uid: 0, disable: true, comment: ' [config_override] ', content: rawContent },
+        1: { uid: 1, disable: false, comment: '[config_override]', content: rawContent }
+      }
+    }
+    assert.equal(bridge.projectMvuWorldInfo(worldInfo), worldInfo)
+    const officialDoc = bridge.projectMvuWorldInfo(worldInfo, true)
+    assert.notEqual(officialDoc, worldInfo)
+    assert.deepEqual(JSON.parse(officialDoc.entries[0].content), {
+      更新方式: '随AI输出',
+      兼容性: { 更新到聊天变量: true, sendas不视为user消息: true },
+      额外模型解析配置: { 启用自动请求: true }
+    })
+    assert.equal(officialDoc.entries[1].content, rawContent)
+    assert.equal(worldInfo.entries[0].content, rawContent)
+    context = { mvuSettlement: 'script' }
+    assert.equal(bridge.projectMvuWorldInfo(worldInfo, true), worldInfo)
+  } finally { dom.window.close() }
+})
