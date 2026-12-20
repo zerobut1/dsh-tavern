@@ -342,7 +342,8 @@
                         if (next === null) {
                             const snapshot = await invoke("getTavernHelperContext", {eventId:hostEventId}, record.sessionId);
                             if (records.get(record.id) !== record || record.token !== documentToken || record.reloading) throw new Error((globalThis.__dshTavernT?.("helperScriptRuntime.6265b65d") ?? "脚本运行时已失效"));
-                            record.context = decorateHelperContext(snapshot.context, record.context);
+                            const refreshed = snapshot.contextWindow ? tavernHelperWindowContext(snapshot.contextWindow) : snapshot.context;
+                            record.context = decorateHelperContext(refreshed, record.context);
                             post(record,{type:"dsh-tavern-helper-context",context:record.context});
                         } else {
                             record.context=next;

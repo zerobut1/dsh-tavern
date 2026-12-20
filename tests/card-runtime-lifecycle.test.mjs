@@ -670,3 +670,56 @@ test('移动端可见页由服务端托管时不启动 2 秒高频退避轮询',
   assert.equal(retryTimers.length, 0, '移动端 viewer 模式不应触发 250ms..2000ms 高频重试')
   mobileExec.dispose()
 })
+
+test('按需历史窗口下 CHAT_CHANGED 保留完整窗口总长度，避免沙箱索引越界', async t => {
+  const rows = Array.from({ length: 12 }, (_, offset) => ({ message_id: 3 + offset, role: 'assistant', message: `floor-${3 + offset}`, variables: { hp: 10 } }))
+  const windowed = {
+    chatId: 'tavern-chat',
+    historyWindow: { onDemand: true, from: 3, to: 14, messageCount: 15, revision: 1 },
+    tavernHelper: {
+      version: 1, chatId: 'tavern-chat', stateRevision: 1, lifecycleRevision: 1,
+      messages: rows, turnMessageIds: { 8: 14 }, chatVariables: {}, scriptVariables: {},
+      historyAccess: { token: 'cap-token', revision: 1, messageCount: 15 }
+    },
+    tavernHelperScripts: [{ id: 'script', name: 'script', content: 'void 0' }]
+  }
+
+  const h = execution()
+  t.after(() => h.module.dispose())
+  h.module.sync('A', windowed)
+  await h.settle()
+  await h.runtimes[0].options.onReady('A')
+  assert.equal(h.runtimes[0].emissions[0][0], 'CHAT_CHANGED')
+  assert.deepEqual(h.runtimes[0].emissions[0][2].contextWindow.historyWindow, windowed.historyWindow)
+
+  const box = sandbox()
+  t.after(() => box.runtime.dispose())
+  const flushDeferredClose = () => {
+    for (const [id, timer] of [...box.timers]) {
+      if (timer.delay <= 500) { box.timers.delete(id); timer.run() }
+    }
+  }
+  box.runtime.sync('A', windowed)
+  const frame = box.frames[0]
+  box.load(frame)
+  box.message(frame, 'dsh-tavern-helper-subscriptions', { ready: true, names: ['CHAT_CHANGED'] })
+  const emitPromise = box.runtime.emit('CHAT_CHANGED', ['tavern-chat'], { contextWindow: windowed })
+  const posted = frame.contentWindow.messages.filter(m => m.type === 'dsh-tavern-helper-context').at(-1)
+  assert.equal(posted.context.messageWindowLength, 15)
+  assert.equal(posted.context.messages.length, 12)
+  assert.equal(posted.context.messages[0].message_id, 3)
+  assert.equal(posted.context.messages.at(-1).message_id, 14)
+  const evt = frame.contentWindow.messages.filter(m => m.type === 'dsh-tavern-helper-event').at(-1)
+  box.message(frame, 'dsh-tavern-helper-event-complete', { eventId: evt.eventId, args: ['tavern-chat'] })
+  flushDeferredClose()
+  await emitPromise
+
+  // Fallback: even if a caller passes raw windowed tavernHelper with historyAccess.messageCount, window length stays 15.
+  const rawPromise = box.runtime.emit('CHAT_CHANGED', ['tavern-chat'], windowed.tavernHelper)
+  const postedRaw = frame.contentWindow.messages.filter(m => m.type === 'dsh-tavern-helper-context').at(-1)
+  assert.equal(postedRaw.context.messageWindowLength, 15)
+  const evt2 = frame.contentWindow.messages.filter(m => m.type === 'dsh-tavern-helper-event').at(-1)
+  box.message(frame, 'dsh-tavern-helper-event-complete', { eventId: evt2.eventId, args: ['tavern-chat'] })
+  flushDeferredClose()
+  await rawPromise
+})

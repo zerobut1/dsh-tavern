@@ -52,7 +52,10 @@ function tavernHelperWindowContext(view) {
 
 function indexTavernHelperMessages(context, index) {
     const {messageWindowLength, messages = [], ...header} = context;
-    return {...header, messages: messageWindowLength === undefined
+    const windowLength = messageWindowLength !== undefined
+        ? messageWindowLength
+        : (Number.isInteger(header.historyAccess?.messageCount) ? header.historyAccess.messageCount : undefined);
+    return {...header, messages: windowLength === undefined
         ? index.from(messages)
-        : index.fromEntries(messages.filter(row => row && !row.stub).map(row => [row.message_id, row]), messageWindowLength)};
+        : index.fromEntries(messages.filter(row => row && !row.stub).map(row => [row.message_id, row]), windowLength)};
 }

@@ -145,9 +145,10 @@
 					if (method && incoming && !modules.isCurrentContext(state, incoming)) return;
 					if (incoming) {
                         if (result.contextWindow) incoming.messages.forEach(decorateHistoryRow);
-                        state = modules.indexMessages(Object.assign({}, state, copy(incoming)), modules.applyVariableReceipt.indexApi);
-                        if (!incoming.transaction) delete state.transaction;
-                        if (Array.isArray(incoming.messages) && !incoming.historyAccess) delete state.historyAccess;
+                        const nextContext = Object.assign({}, state, copy(incoming));
+                        if (!incoming.transaction) delete nextContext.transaction;
+                        if (Array.isArray(incoming.messages) && !incoming.historyAccess) delete nextContext.historyAccess;
+                        state = modules.indexMessages(nextContext, modules.applyVariableReceipt.indexApi);
                     }
 					// Version-only and patch replies are merged by the worldbook API itself.
 					if (result.worldbook && Array.isArray(result.worldbook.entries)) state.worldbook = copy(result.worldbook);

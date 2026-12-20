@@ -99,7 +99,8 @@
 			function announceChat(state, force = false) {
 				if (currentChatInitialization() !== state || delivery) return Promise.resolve();
 				if (state.work) return state.work;
-				const currentRuntime = runtime, context = input.view.tavernHelper;
+				const currentRuntime = runtime;
+				const context = input.view?.historyWindow?.onDemand && input.view?.tavernHelper ? { contextWindow: input.view } : input.view?.tavernHelper;
 				const activation = state.activation;
 				state.phase = "running";
 				state.work = Promise.resolve().then(async function () {
