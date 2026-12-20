@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
 import { helperClient, helperHostHarness } from './fixtures/helper-host-harness.mjs'
+import { initializationFixture } from './fixtures/conversation-initialization.mjs'
+import { createOpeningPreparation } from '../tavern-plugin/lib/domain/opening-preparation.js'
 import { createSessionOpeningChanges, sessionOpeningDescriptor, selectSessionOpening } from '../tavern-plugin/lib/domain/session-opening.js'
 import { createTavernScriptHostAdapter } from '../tavern-plugin/lib/domain/tavern-script-host-adapter.js'
+import { appendTavernHelperMessages, replaceTavernHelperVariables, tavernMessageVariableSnapshot } from '../tavern-plugin/lib/domain/tavern-helper-context.js'
 import { createWorldBookLibrary } from '../tavern-plugin/lib/domain/worldbook-library.js'
 import { openingSettlementContext } from '../tavern-plugin/lib/domain/settlement-turn.js'
 
@@ -181,4 +185,135 @@ test('会话内 Helper 创建独立世界书、调用 createLorebookEntry 写入
   assert.ok(bound.view.entries.some(e => e.content === '青莲剑修'))
   assert.equal(bindings.get('cards/daoyuan.json').length, 2)
   assert.equal(bindings.get('cards/daoyuan.json')[1].path, 'worldbooks/开局创建人物.json')
+})
+
+test('分步开局 /sys -> 迁移 MVU 到新楼层 -> /cut 0 | /trigger 保留设定与变量并避免空楼层冲突', async () => {
+  const slashSrc = await readFile(new URL('../tavern-plugin/src/client/st-compat/slash-commands.js', import.meta.url), 'utf8')
+  let stored = {
+    id: 'chat-3step',
+    sessionId: 'session-3step',
+    mode: 'story',
+    cardPath: 'cards/test.json',
+    tavernHelperLifecycleRevision: 1,
+    mvu: { enabled: true, owner: 'official', openingInitialization: { version: 2, status: 'pending' } },
+    messages: [{
+      role: 'assistant',
+      greeting: true,
+      swipeId: 0,
+      text: '[造人界面]',
+      sourceText: '[造人界面]',
+      swipes: ['[造人界面]'],
+      variables: [{ stat_data: { 境界: '凡人' }, schema: { type: 'object' } }]
+    }]
+  }
+  const session = { events: [], surface: { nodes: [] } }
+  const opening = createSessionOpeningChanges({
+    chats: {
+      resolve: async () => structuredClone(stored),
+      update: async (_id, mutate) => { const next = structuredClone(stored); mutate(next); stored = next; return structuredClone(stored) },
+      openingSwitchState: async () => structuredClone(stored)
+    },
+    cards: { readChat: async () => card },
+    snapshots: { rebuildPrefix: async () => null },
+    native: {
+      wait: async () => ({ session, agent: { phase: { kind: 'idle' } } }),
+      assertReplacementAllowed() {},
+      flush: async () => {}
+    },
+    scriptContinuity: {},
+    serialize: (_id, work) => work(),
+    now: () => 234567
+  })
+
+  const passthrough = []
+  const deletedCalls = []
+  const fakeWin = {
+    getLastMessageId: () => stored.messages.length - 1,
+    getChatMessages: range => {
+      const [from, to] = String(range).split('-').map(Number)
+      return stored.messages.slice(from, (Number.isInteger(to) ? to : from) + 1).map((m, i) => ({
+        message_id: from + i,
+        role: m.role === 'tavern-helper' ? m.tavernRole : m.role,
+        message: m.text
+      }))
+    },
+    createChatMessages: async list => { appendTavernHelperMessages(stored, list) },
+    deleteChatMessages: async ids => { deletedCalls.push(Array.from(ids)) },
+    triggerSlash: async line => {
+      passthrough.push(line)
+      if (/^\/cut\s+0\s*\|\s*\/trigger/i.test(line)) {
+        return await opening.applyOpeningCommand('session-3step', { line })
+      }
+      return line
+    }
+  }
+  vm.runInNewContext(`${slashSrc}\ninstallStSlashCommands({ window: win, fallbackTriggerSlash: win.triggerSlash });`, { win: fakeWin })
+
+  // 单行管道 /sys ... | /cut 0 | /trigger 直接透传到宿主开局命令
+  await fakeWin.triggerSlash('/sys 单行设定 | /cut 0 | /trigger')
+  assert.equal(passthrough.pop(), '/sys 单行设定 | /cut 0 | /trigger')
+
+  // 步骤 1：独立 /sys 创建开局设定楼层 1 并注入一次性系统提示词
+  await fakeWin.triggerSlash('/sys [仙缘已定]\n道号：韩立\n功法：长春功')
+  assert.equal(stored.messages.length, 2)
+  assert.equal(stored.messages[1].role, 'system')
+  assert.equal(stored.messages[1].openingSetup, true)
+  assert.equal(stored.tavernScriptPrompts[0].id, 'dsh-opening-system')
+  assert.match(stored.tavernScriptPrompts[0].content, /韩立[\s\S]*长春功/)
+
+  // 步骤 2：卡片脚本把完整 MVU 变量迁移到新楼层 1
+  const migrated = { stat_data: { 境界: '练气三层', 气运: 99 }, schema: { type: 'object' } }
+  replaceTavernHelperVariables(stored, { option: { type: 'message', message_id: 1 }, variables: migrated })
+
+  // 步骤 3：/cut 0 | /trigger 走原子开局交接，删旧开场白 0，保留楼层 1 与其 MVU 变量
+  await fakeWin.triggerSlash('/cut 0 | /trigger')
+  assert.equal(deletedCalls.length, 0)
+  assert.equal(stored.messages.length, 1)
+  assert.equal(stored.openingText, '')
+  assert.equal(stored.messages[0].role, 'system')
+  assert.equal(stored.messages[0].openingSetup, true)
+  assert.deepEqual(tavernMessageVariableSnapshot(stored.messages[0])?.variables, migrated)
+  assert.equal(stored.mvu.openingInitialization.status, 'complete')
+
+  // 首轮结算可读到开局设定，且剧情开始后阻断再次 /cut 0 | /trigger 开局交接
+  stored.messages.push({ role: 'user', text: '继续。' }, { role: 'assistant', text: '山风拂面。' })
+  assert.match(openingSettlementContext(stored.messages, 2), /韩立[\s\S]*长春功/)
+  await assert.rejects(opening.applyOpeningCommand('session-3step', { line: '/cut 0 | /trigger' }), /已有剧情/)
+
+  // 剧情开始后（lastId > 1），/cut 0 | /trigger 回退为常规删楼层 + 触发
+  await fakeWin.triggerSlash('/cut 0 | /trigger')
+  assert.deepEqual(deletedCalls, [[0]])
+  assert.equal(passthrough.at(-1), '/trigger')
+})
+
+test('开局准备页分步执行 /sys -> 写入楼层 1 MVU -> /cut 0 | /trigger 正确交接到新游戏', async t => {
+  const h = initializationFixture()
+  h.state.extensions = { mvuResources: [{ name: 'MVU' }] }
+  const service = createOpeningPreparation({ readCard: async () => h.card, worldBooks: { bound: async () => null } })
+  t.after(() => service.dispose())
+  const draft = await service.create(h.card.path, { runtime: true })
+
+  await service.callRuntime(draft.id, 'createTavernHelperMessages', {
+    messages: [{ role: 'system', message: '[仙缘已定] 散修开局' }]
+  })
+  const migrated = { stat_data: { 境界: '筑基一层' }, schema: { type: 'object' } }
+  await service.callRuntime(draft.id, 'updateTavernHelperVariables', {
+    variables: migrated,
+    option: { type: 'message', message_id: 1 }
+  })
+  const plan = await service.callRuntime(draft.id, 'prepareOpeningCommand', {
+    line: '/cut 0 | /trigger',
+    openingId: 'primary'
+  })
+  assert.equal(plan.input, '继续。')
+
+  const chat = await h.make().start({ ...h.input, openingId: 'primary', preparation: service.resolve(draft.id, h.card.path, 'primary') })
+  assert.equal(chat.openingText, '')
+  assert.equal(chat.messages.length, 1)
+  assert.equal(chat.messages[0].role, 'system')
+  assert.equal(chat.messages[0].openingSetup, true)
+  assert.deepEqual(chat.messages[0].variables[0], migrated)
+  assert.equal(chat.mvu.openingInitialization.status, 'complete')
+  assert.equal(chat.tavernScriptPrompts[0].id, 'dsh-opening-system')
+  assert.equal(chat.tavernScriptPrompts[0].content, '[仙缘已定] 散修开局')
 })

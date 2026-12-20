@@ -133,7 +133,7 @@ import { createMessageVisibility } from './domain/message-visibility.js'
 import { appendHelperUserSessionContext } from './domain/helper-user-session-context.js'
 import { userMessageForTurn, requestIdForTurn, requestIdForMessages } from './domain/session-turn-input.js'
 import { createStoryReconciliation } from './domain/story-reconciliation.js'
-import { sessionOpeningDescriptor } from './domain/session-opening.js'
+import { findSessionOpening, replaceSessionOpening, sessionOpeningDescriptor } from './domain/session-opening.js'
 import { createWorkbenchResources } from './domain/workbench-resources.js'
 import { createCardOpeningRuntime } from './domain/card-opening-runtime.js'
 import { createScriptLibrary } from './domain/script-library.js'
@@ -1361,6 +1361,19 @@ export async function apply(ctx, config) {
       const session = sessionStore.get(chat.sessionId) || agentRegistry.get(chat.sessionId)?.session
       appendHelperUserSessionContext(session, chat, targets)
       await sessionStore.flush(session)
+    },
+    onOpeningRemoved: async function (chat) {
+      if (!['story', 'script'].includes(chat?.mode || 'story')) return
+      const session = sessionStore.get(chat.sessionId) || agentRegistry.get(chat.sessionId)?.session
+      if (!session) return
+      try {
+        if (findSessionOpening(session, chat)) {
+          replaceSessionOpening(session, chat)
+          await sessionStore.flush(session)
+        }
+      } catch (error) {
+        console.warn('dsh-tavern: 清理已删除开场白原生消息失败:', str(error && error.message || error))
+      }
     },
     resolveChat: async function (sessionId) {
       const id = str(sessionId)

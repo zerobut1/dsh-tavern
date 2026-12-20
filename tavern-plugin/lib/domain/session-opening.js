@@ -267,14 +267,19 @@ export function createSessionOpeningChanges({ chats, cards, snapshots, native, s
 
   async function applyOpeningCommand(sessionId, input = {}) {
     const command = parseOpeningCommand(input.line)
-    if (!command.systemText) return { applied: false, input: command.input }
+    if (!command.systemText && !command.removeGreeting) return { applied: false, input: command.input }
+    const canApply = list => {
+      if (!Array.isArray(list) || list.length === 0 || list[0]?.greeting !== true) return false
+      if (command.systemText) return list.length === 1
+      return list.slice(1).every(row => row?.openingSetup === true || row?.role === 'tavern-helper')
+    }
     const original = await chats.resolve(sessionId)
     if (!original || !['story', 'script'].includes(original.mode)) throw new Error('找不到游玩对话')
     const target = await native.wait(sessionId)
     assertOpeningIdle(target, original.id)
     const chat = await recover(original, target)
     const messages = chat.messages || []
-    if (messages.length !== 1 || messages[0]?.greeting !== true || chat.regenInProgress
+    if (!canApply(messages) || chat.regenInProgress
       || Object.values(chat.timeline?.operations || {}).some(op => op.status === 'running' && !(op.kind === 'body' && op.bodyGeneration?.status === 'failed'))) {
       throw new Error('已有剧情的对话不能执行开局设定命令，请新开游戏')
     }
@@ -286,7 +291,7 @@ export function createSessionOpeningChanges({ chats, cards, snapshots, native, s
     const saved = await persist(chat, target, 'opening.command', current => {
       assertOpeningIdle(target, current.id)
       const currentMessages = current.messages || []
-      if (currentMessages.length !== 1 || currentMessages[0]?.greeting !== true) {
+      if (!canApply(currentMessages)) {
         throw new Error('已有剧情的对话不能执行开局设定命令，请新开游戏')
       }
       const greeting = currentMessages[0]

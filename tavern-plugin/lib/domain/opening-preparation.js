@@ -464,16 +464,18 @@ export function createOpeningPreparation({ readCard, worldBooks, generate, gener
       // Nothing is cloned here: the start path clones the variables it installs
       // and takes ownership of the document, so copying the whole world book a
       // second and third time only duplicated a multi-megabyte read.
-      const greeting = draft.chat.messages[0]
+      const greeting = draft.chat.messages.find(message => message?.greeting === true)
       const created = draft.chat.messages.filter(message => message && message.tavernHelperCreated === true)
+      const greetingRemoved = draft.openings.length > 0 && !greeting
       return { startCommand: draft.startCommand?.openingId === selected ? draft.startCommand : undefined,
+        ...(greetingRemoved ? { greetingRemoved: true } : {}),
         playerPersona: draft.chat.playerPersona,
         // Chat data the wizard saved before the first turn travels with the game.
         openingPluginData: greeting && greeting.tavernPluginData ? copy(greeting.tavernPluginData) : undefined,
         chatPluginMetadata: draft.chat.tavernPluginMetadata ? copy(draft.chat.tavernPluginMetadata) : undefined,
         tavernScriptPrompts: Array.isArray(draft.chat.tavernScriptPrompts) && draft.chat.tavernScriptPrompts.length ? copy(draft.chat.tavernScriptPrompts) : undefined,
         preparedMessages: created.map(message => copy(message)),
-        openingMessages: Object.fromEntries(draft.openings.map((opening,index)=>[opening.id,draft.chat.messages[0]?.swipes?.[index] ?? opening.text])), openingVariables: Object.fromEntries(draft.openings.map((opening, index) => [opening.id, draft.chat.messages[0]?.variables?.[index] || {}])), variables: draft.chat.variables || {}, messageVariables: draft.startCommand?.openingId === selected && draft.startVariables ? applyOpeningVariables(draft.chat.messages[0]?.variables?.[selectedIndex], draft.startVariables) : draft.chat.messages[0]?.variables?.[selectedIndex] || {}, startVariables: draft.startCommand?.openingId === selected && draft.startVariables ? copy(draft.startVariables) : undefined, openingId: selected, sourceSessionId: draft.sourceSessionId, sourceLifecycleRevision: draft.sourceLifecycleRevision,
+        openingMessages: Object.fromEntries(draft.openings.map((opening,index)=>[opening.id,greeting?.swipes?.[index] ?? opening.text])), openingVariables: Object.fromEntries(draft.openings.map((opening, index) => [opening.id, greeting?.variables?.[index] || {}])), variables: draft.chat.variables || {}, messageVariables: draft.startCommand?.openingId === selected && draft.startVariables ? applyOpeningVariables(greeting?.variables?.[selectedIndex], draft.startVariables) : greeting?.variables?.[selectedIndex] || {}, startVariables: draft.startCommand?.openingId === selected && draft.startVariables ? copy(draft.startVariables) : undefined, openingId: selected, sourceSessionId: draft.sourceSessionId, sourceLifecycleRevision: draft.sourceLifecycleRevision,
         // A wizard's record for the floor it sent belongs to the new game's opening
         // user floor; without the start command no such floor is ever sent.
         openingMessageVariables: draft.startCommand && draft.pendingOpeningFloor !== undefined

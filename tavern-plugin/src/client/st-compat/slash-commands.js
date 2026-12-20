@@ -757,6 +757,29 @@ function installStSlashCommands(options) {
 			if (first && second && first.name === "send" && second.name === "trigger" && !getCustomCommand("send") && !getCustomCommand("trigger")) {
 				return true;
 			}
+			if (first && second && first.name === "sys" && second.name === "trigger" && !getCustomCommand("sys") && !getCustomCommand("trigger")) {
+				const lastId = typeof win.getLastMessageId === "function" ? Number(win.getLastMessageId()) : 0;
+				if (!Number.isInteger(lastId) || lastId <= 0) return true;
+			}
+			if (first && second && first.name === "cut" && first.unnamed.trim() === "0" && second.name === "trigger" && !getCustomCommand("cut") && !getCustomCommand("trigger")) {
+				const lastId = typeof win.getLastMessageId === "function" ? Number(win.getLastMessageId()) : -1;
+				if (Number.isInteger(lastId) && lastId >= 0 && lastId <= 1) {
+					const msgs = typeof win.getChatMessages === "function" ? win.getChatMessages("0-" + lastId) : null;
+					const isOpeningCut = !Array.isArray(msgs) || (
+						msgs[0]?.role === "assistant" && (lastId === 0 || msgs[1]?.role === "system")
+					);
+					if (isOpeningCut) return true;
+				}
+			}
+		}
+		if (stages.length === 3) {
+			const first = parseStage(stages[0]);
+			const second = parseStage(stages[1]);
+			const third = parseStage(stages[2]);
+			if (first && second && third && first.name === "sys" && second.name === "cut" && second.unnamed.trim() === "0" && third.name === "trigger"
+				&& !getCustomCommand("sys") && !getCustomCommand("cut") && !getCustomCommand("trigger")) {
+				return true;
+			}
 		}
 		if (stages.some(function (s) {
 			const p = parseStage(s);
@@ -1492,9 +1515,14 @@ function installStSlashCommands(options) {
 
 			case "sys": {
 				const text = parsed.unnamed !== "" ? unquote(parsed.unnamed) : String(pipe ?? "");
-				const ctx = win.SillyTavern && typeof win.SillyTavern.getContext === "function" ? win.SillyTavern.getContext() : null;
-				if (ctx && typeof ctx.sendSystemMessage === "function") ctx.sendSystemMessage("generic", text);
-				else if (win.toastr && typeof win.toastr.info === "function") win.toastr.info(text);
+				const senderName = parsed.named.name || parsed.named.as || "";
+				if (typeof win.createChatMessages === "function" && text) {
+					await win.createChatMessages([{ role: "system", name: senderName || undefined, message: text }]);
+				} else {
+					const ctx = win.SillyTavern && typeof win.SillyTavern.getContext === "function" ? win.SillyTavern.getContext() : null;
+					if (ctx && typeof ctx.sendSystemMessage === "function") ctx.sendSystemMessage("generic", text);
+					else if (win.toastr && typeof win.toastr.info === "function") win.toastr.info(text);
+				}
 				return { pipe: text };
 			}
 

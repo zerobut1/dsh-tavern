@@ -345,8 +345,9 @@ export function createTavernScriptHostAdapter(options = {}) {
     const updated = replaceTavernHelperVariables(chat, { option, variables })
     const startApplied = layOpeningStartValues(chat, updated)
     const beforeOpening = chat.mvu?.openingInitialization
-    const initializedChat = updated.type === 'chat' && !chat.messages?.length
-      && chat.mvu?.owner === 'official' && isOfficialMvuData(chat.variables)
+    const initializedChat = ((updated.type === 'chat' && !chat.messages?.length && isOfficialMvuData(chat.variables))
+      || (updated.type === 'message' && updated.messageId === 0 && chat.messages?.[0]?.openingSetup === true && isOfficialMvuData(chat.messages[0]?.variables?.[updated.swipeId])))
+      && chat.mvu?.owner === 'official'
       && beforeOpening?.status !== 'complete'
     if (initializedChat) chat.mvu.openingInitialization = { version: 2, status: 'complete', completedAt: Date.now() }
     const transactional = await transactionResult(sessionId, updated, false, eventId)
@@ -413,7 +414,10 @@ export function createTavernScriptHostAdapter(options = {}) {
     if (!variables?.stat_data || (option?.type && !['message', 'chat'].includes(option.type)) || option?.localMutation !== undefined) return variables
     const gate = await options.variableGate?.(chat)
     if (!gate) return variables
-    const from = source === 'script' && (chat.messages?.length ?? 0) <= 1 ? 'opening' : source
+    const targetRow = option?.type === 'message' && Array.isArray(chat.messages) && chat.messages.length > 0
+      ? chat.messages[normalizeMessageId(chat.messages, option.message_id)]
+      : null
+    const from = source === 'script' && ((chat.messages?.length ?? 0) <= 1 || targetRow?.openingSetup === true) ? 'opening' : source
     try {
       const checked = admitMvuWrite(gate, { source: from, before, after: variables })
       if (checked.clamped.length) {
@@ -608,7 +612,7 @@ export function createTavernScriptHostAdapter(options = {}) {
     const chat = await resolveChat(sessionId)
     await assertScriptEnabled(chat)
     if (!mutationIsCurrent(chat, expectedLifecycleRevision)) return staleMutation(chat)
-    let saved = chat, deleted = [], staleResult = null
+    let saved = chat, deleted = [], staleResult = null, removedGreeting = false
     await serializeMutation('chat:' + sessionId, async () => {
       const assertCurrent = () => assertCanCreateMessages(sessionId, eventId)
       const lifecycle = chat.tavernHelperLifecycleRevision ?? 0
@@ -627,6 +631,7 @@ export function createTavernScriptHostAdapter(options = {}) {
         if (!outcome) { staleResult = staleMutation(updated); return }
         saved = updated
         deleted = outcome.deleted
+        removedGreeting = outcome.removedGreeting === true
         return
       }
       assertCurrent()
@@ -638,8 +643,10 @@ export function createTavernScriptHostAdapter(options = {}) {
       if (!written.ok) { staleResult = written.stale; return }
       saved = written.value
       deleted = outcome.deleted
+      removedGreeting = outcome.removedGreeting === true
     })
     if (staleResult) return staleResult
+    if (removedGreeting && deleted.length > 0) await options.onOpeningRemoved?.(saved)
     return { updated: deleted.length > 0, deleted, context: await fullContext(saved) }
   }
 

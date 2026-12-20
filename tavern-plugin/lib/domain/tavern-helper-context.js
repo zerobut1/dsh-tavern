@@ -11,6 +11,7 @@ import { hasUnloadedMessages } from './scoped-messages.js'
 import { ensureMessageUid } from './message-uid.js'
 import { trimChatCompactionForTurn } from './chat-compaction.js'
 import { advanceStoryRevision } from './story-timeline.js'
+import { mutateScriptPrompts } from './tavern-script-prompts.js'
 
 function str(value) {
   return typeof value === 'string' ? value : (value === undefined || value === null ? '' : String(value))
@@ -342,11 +343,32 @@ export function appendTavernHelperMessages(chat, values, option = {}) {
   if (settings.refresh !== undefined && !['none', 'affected', 'all'].includes(settings.refresh)) {
     throw new Error('createChatMessages refresh 参数无效')
   }
+  if (!Array.isArray(chat.messages)) chat.messages = []
+  const atOpeningOnly = chat.messages.length === 0
+    || (chat.messages[0]?.greeting === true && chat.messages.slice(1).every(row => row?.role === 'tavern-helper' || row?.openingSetup === true))
+  const openingSetupTexts = []
   const messages = (Array.isArray(values) ? values : []).map(value => {
     if (!value || typeof value !== 'object') throw new TypeError('createChatMessages 消息必须是对象')
     const role = str(value.role)
     if (!['system', 'assistant', 'user'].includes(role)) throw new TypeError('createChatMessages role 无效: ' + role)
     const text = str(value.message)
+    const initialData = clone(value.data && typeof value.data === 'object' && !Array.isArray(value.data) ? value.data : {})
+    // An opening-phase /sys floor carries setup prose and MVU baseline for Turn 1.
+    if (atOpeningOnly && role === 'system' && value.is_hidden !== true && text.trim() !== '') {
+      openingSetupTexts.push(text)
+      const message = {
+        role: 'system',
+        openingSetup: true,
+        tavernHelperCreated: true,
+        ...plainReplyProse(text),
+        ts: Date.now(),
+        swipeId: 0,
+        swipes: [text],
+        variables: [initialData]
+      }
+      if (str(value.name) !== '') message.name = str(value.name)
+      return message
+    }
     const message = {
       role: 'tavern-helper',
       tavernRole: role,
@@ -355,14 +377,20 @@ export function appendTavernHelperMessages(chat, values, option = {}) {
       ...plainReplyProse(text),
       swipeId: 0,
       swipes: [text],
-      variables: [clone(value.data && typeof value.data === 'object' && !Array.isArray(value.data) ? value.data : {})]
+      variables: [initialData]
     }
     if (str(value.name) !== '') message.name = str(value.name)
     return message
   })
-  if (!Array.isArray(chat.messages)) chat.messages = []
   const start = chat.messages.length
   for (const message of messages) chat.messages.push(message)
+  if (openingSetupTexts.length) {
+    chat.openingPrepared = true
+    const combined = openingSetupTexts.join('\n\n')
+    mutateScriptPrompts(chat, { kind: 'inject', once: true, prompts: [{
+      id: 'dsh-opening-system', content: combined, role: 'system', position: 'in_chat', depth: 0
+    }] })
+  }
   return messages.map((_, index) => ({ messageId: start + index }))
 }
 
@@ -522,14 +550,37 @@ export function deleteTavernHelperMessages(chat, messageIds) {
       chat.candidates = null
     }
   }
+  const removedGreetingRow = [...removed].map(index => messages[index]).find(row => row?.greeting === true)
+  const removedGreeting = Boolean(removedGreetingRow)
+  const removedGreetingVars = removedGreetingRow ? tavernMessageVariableSnapshot(removedGreetingRow)?.variables : undefined
   chat.messages = messages.filter((_, index) => !removed.has(index))
+  if (removedGreeting) {
+    chat.openingText = ''
+    const floor0 = chat.messages[0]
+    if (floor0?.role === 'system' && floor0.openingSetup === true) {
+      chat.openingPrepared = true
+      const swipe = selectedSwipe(floor0)
+      if (!hasMvuSnapshot(floor0.variables?.[swipe]) && hasMvuSnapshot(removedGreetingVars)) {
+        if (!Array.isArray(floor0.variables)) floor0.variables = []
+        floor0.variables[swipe] = clone(removedGreetingVars)
+      }
+      if (chat.mvu?.enabled && hasMvuSnapshot(floor0.variables?.[swipe])) {
+        chat.mvu = { ...chat.mvu, openingInitialization: { version: 2, status: 'complete', completedAt: Date.now() } }
+      }
+    } else if (chat.messages.length === 0 && hasMvuSnapshot(removedGreetingVars)) {
+      chat.variables = { ...(chat.variables && typeof chat.variables === 'object' ? chat.variables : {}), ...clone(removedGreetingVars) }
+      if (chat.mvu?.enabled) {
+        chat.mvu = { ...chat.mvu, openingInitialization: { version: 2, status: 'complete', completedAt: Date.now() } }
+      }
+    }
+  }
   if (chat.compaction) {
     const trimmed = trimChatCompactionForTurn(chat.compaction, null, chat.messages)
     if (trimmed) chat.compaction = trimmed
     else delete chat.compaction
   }
   chat.tavernHelperLifecycleRevision = Math.max(0, Number(chat.tavernHelperLifecycleRevision) || 0) + 1
-  return { deleted: [...removed].sort((a, b) => a - b), worldSelection }
+  return { deleted: [...removed].sort((a, b) => a - b), worldSelection, removedGreeting }
 }
 
 // Indexed production projections have a cached completeness aggregate.

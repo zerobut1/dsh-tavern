@@ -259,8 +259,13 @@ export function createConversationInitialization(options) {
     // (values waiting for MVU's first build are not written into the setting floor's baseline either)
     // a game its player set up before it began (游戏准备, a stage opening page) is not a never-played chat, even before
     // the player's first message (the stage's card pages read it as saved)
-    if (preparation?.startCommand && groupOfMode(chatMode) === 'play') chat.openingPrepared = true
-    if (preparation && groupOfMode(chatMode) === 'play') applyOpeningCommand(chat, preparation.startCommand, chat.mvu?.openingStartVariables ? {} : preparation.messageVariables, now)
+    if ((preparation?.startCommand || preparation?.greetingRemoved) && groupOfMode(chatMode) === 'play') chat.openingPrepared = true
+    if (preparation && groupOfMode(chatMode) === 'play') {
+      const startCommand = preparation.greetingRemoved && !preparation.startCommand?.removeGreeting
+        ? { ...(preparation.startCommand || {}), removeGreeting: true }
+        : preparation.startCommand
+      applyOpeningCommand(chat, startCommand, chat.mvu?.openingStartVariables ? {} : preparation.messageVariables, now)
+    }
     delete chat.sceneOpeningWorldbook
     const hasSession = typeof sessionId === 'string' && sessionId !== ''
     if (importDraft) {

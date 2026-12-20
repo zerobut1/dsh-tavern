@@ -8,6 +8,7 @@ export function parseOpeningCommand(line) {
   const parts = String(line || '').trim().split(/(?<!\\)\|(?=\s*\/)/).map(part => part.trim())
   if (parts.length === 1 && TRIGGER_COMMAND_RE.test(parts[0])) return { input: '继续。' }
   if (!TRIGGER_COMMAND_RE.test(parts.pop() || '')) throw new Error('开局命令需要以 /trigger 结束')
+  if (parts.length === 1 && parts[0] === '/cut 0') return { input: '继续。', removeGreeting: true }
   const head = /^\/(sys|send)\s+([\s\S]+)$/.exec(parts.shift() || '')
   if (!head || !head[2].trim()) throw new Error('开局命令只支持 /sys 或 /send 文本后接 /trigger')
   const removeGreeting = parts.length === 1 && parts[0] === '/cut 0'
@@ -48,6 +49,29 @@ const injectSetup = (chat, content) => mutateScriptPrompts(chat, { kind: 'inject
 }] })
 export function applyOpeningCommand(chat, command, variables, now) {
   if (command?.note) injectSetup(chat, command.note)
+  const hasMvu = value => value && typeof value === 'object' && !Array.isArray(value)
+    && value.stat_data !== undefined && value.schema !== undefined
+  if (command?.removeGreeting && !command?.systemText) {
+    chat.messages = chat.messages.filter(message => !message?.greeting)
+    chat.openingText = ''
+    const floor0 = chat.messages[0]
+    if (floor0?.role === 'system' && floor0.openingSetup === true) {
+      const swipe = Math.max(0, Number(floor0.swipeId) || 0)
+      if (!hasMvu(floor0.variables?.[swipe]) && hasMvu(variables)) {
+        if (!Array.isArray(floor0.variables)) floor0.variables = []
+        floor0.variables[swipe] = structuredClone(variables)
+      }
+      if (chat.mvu?.enabled && hasMvu(floor0.variables?.[swipe])) {
+        chat.mvu.openingInitialization = { version: 2, status: 'complete', completedAt: now() }
+      }
+    } else if (chat.messages.length === 0 && hasMvu(variables)) {
+      chat.variables = { ...(chat.variables && typeof chat.variables === 'object' ? chat.variables : {}), ...structuredClone(variables) }
+      if (chat.mvu?.enabled) {
+        chat.mvu.openingInitialization = { version: 2, status: 'complete', completedAt: now() }
+      }
+    }
+    return
+  }
   if (!command?.systemText) return
   let initialization = ''
   if (command.removeGreeting) {
