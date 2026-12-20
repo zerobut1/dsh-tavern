@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { LATEST_GOOGLE_VERTEX_MODELS, PI_AI_VERTEX_STREAM_MARKER, VERTEX_REGIONS, normalizeVertexLocation, vertexBaseUrlForLocation, vertexDisabledThinkingConfig, vertexLocationFromBaseUrl, vertexResolveThinkingLevel, vertexUsesThinkingLevel, createVertexToolCallStreamer, patchPiAiGoogleSharedSource, patchPiAiGoogleVertexModelsJson, patchPiAiGoogleVertexSource, supportsVertexStreamFunctionCallArguments } from '../tavern-plugin/lib/domain/pi-ai-vertex-stream.js'
+import { LATEST_GOOGLE_MODELS, LATEST_GOOGLE_VERTEX_MODELS, PI_AI_VERTEX_STREAM_MARKER, VERTEX_REGIONS, normalizeVertexLocation, vertexBaseUrlForLocation, vertexDisabledThinkingConfig, vertexLocationFromBaseUrl, vertexResolveThinkingLevel, vertexUsesThinkingLevel, createVertexToolCallStreamer, patchPiAiGoogleModelsJson, patchPiAiGoogleSharedSource, patchPiAiGoogleVertexModelsJson, patchPiAiGoogleVertexSource, supportsVertexStreamFunctionCallArguments } from '../tavern-plugin/lib/domain/pi-ai-vertex-stream.js'
 import { discoverVertexProject, patchPiAiVertexStream, repairVertexRouteBaseUrl, vertexApiKeyFrom } from '../bin/pi-ai-vertex-stream-patch.mjs'
 
 function makeStreamFixture() {
@@ -533,4 +533,49 @@ test('pi-ai@1.9.0+ google-vertex.json 补丁：保留上游 thinkingLevelMap（�
   for (const legacyKey of ['chat:gemini-2.5-flash', 'chat:gemini-2.5-flash-lite', 'chat:gemini-2.5-pro', 'chat:gemini-3.1-flash-lite-image']) {
     assert.ok(legacyModels[legacyKey], `旧版 pi-ai 仍应兼容包含 ${legacyKey}`)
   }
+})
+
+test('Google AI Studio 渠道补丁：补入 chat:gemini-helium 并让 google-shared 识别 gemini-helium 为 4 代', async t => {
+  const emptyGoogle = JSON.stringify({ 'google-generative-ai': { 'chat:gemini-4-hydrogen': { id: 'gemini-4-hydrogen' } } })
+  const patchedCatalog = patchPiAiGoogleModelsJson(emptyGoogle)
+  assert.equal(patchedCatalog.status, 'applied')
+  const parsed = JSON.parse(patchedCatalog.text)['google-generative-ai']
+  assert.deepEqual(parsed['chat:gemini-helium'], LATEST_GOOGLE_MODELS['chat:gemini-helium'])
+  assert.equal(patchPiAiGoogleModelsJson(patchedCatalog.text).status, 'patched')
+  assert.equal(patchPiAiGoogleModelsJson('{bad').status, 'unmatched')
+
+  // 不覆盖上游未来自带的 chat:gemini-helium 定义
+  const customUpstream = JSON.stringify({ 'google-generative-ai': { 'chat:gemini-helium': { id: 'gemini-helium', name: 'Upstream Helium' } } })
+  assert.equal(patchPiAiGoogleModelsJson(customUpstream).status, 'patched')
+
+  // pi-ai 1.6+ google-shared.js 通过 getGeminiMajorVersion 统一识别 gemini-helium
+  const shared161 = `export function usesGoogleThinkingLevel(model) {
+    const id = model.id.toLowerCase();
+    return (
+        /gemini-3(?:\\.\\d+)?-(?:pro|flash)/.test(id) ||
+        (getGeminiMajorVersion(id) ?? 0) >= 4 ||
+        id === "gemini-flash-latest");
+}
+export function requiresToolCallId(modelId) {
+    const geminiMajorVersion = getGeminiMajorVersion(modelId);
+    return geminiMajorVersion !== undefined && geminiMajorVersion >= 3;
+}
+function getGeminiMajorVersion(modelId) {
+    const match = modelId.toLowerCase().match(/gemini(?:-live)?-(\\d+)/);
+    if (!match) return undefined;
+    return Number.parseInt(match[1], 10);
+}
+`
+  const patchedShared = patchPiAiGoogleSharedSource(shared161)
+  assert.equal(patchedShared.status, 'applied')
+  assert.equal(patchPiAiGoogleSharedSource(patchedShared.text).status, 'patched')
+
+  const root = await mkdtemp(path.join(tmpdir(), 'pi-ai-google-shared-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const sharedPath = path.join(root, 'google-shared.mjs')
+  await writeFile(sharedPath, patchedShared.text)
+  const mod = await import(pathToFileURL(sharedPath).href)
+  assert.equal(mod.usesGoogleThinkingLevel({ id: 'gemini-helium' }), true)
+  assert.equal(mod.requiresToolCallId('gemini-helium'), true)
+  assert.equal(mod.usesGoogleThinkingLevel({ id: 'gemini-2.5-pro' }), false)
 })

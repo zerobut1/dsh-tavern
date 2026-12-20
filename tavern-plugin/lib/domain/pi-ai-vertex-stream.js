@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 
 export const PI_AI_VERTEX_STREAM_MARKER = '/* dsh-tavern:pi-ai-vertex-stream */'
 export const PI_AI_GOOGLE_SHARED_MODELS_MARKER = '/* dsh-tavern:pi-ai-google-shared-models */'
+export const PI_AI_GOOGLE_SHARED_HELIUM_MARKER = '/* dsh-tavern:pi-ai-google-shared-helium */'
 
 const IMAGE_LIMITS = {
   images: {
@@ -204,6 +205,42 @@ export const LATEST_GOOGLE_VERTEX_MODELS = Object.freeze({
   'chat:gemini-4-hydrogen': vertexModel('gemini-4-hydrogen', 'Gemini 4 Hydrogen', { input: 2, output: 10, cacheRead: 0.1 }, { thinkingLevelMap: THINKING_LEVEL_LOW_HIGH }),
   'chat:gemini-4-neon': vertexModel('gemini-4-neon', 'Gemini 4 Neon', { input: 2, output: 10, cacheRead: 0.1 }, { thinkingLevelMap: THINKING_LEVEL_LOW_HIGH }),
   'chat:gemini-helium': vertexModel('gemini-helium', 'Gemini Helium', { input: 1.5, output: 7.5, cacheRead: 0.075 }, { thinkingLevelMap: THINKING_LEVEL_LOW_HIGH }),
+})
+
+const GOOGLE_INPUT_LIMITS = {
+  maxRequestBytes: 20971520,
+  images: {
+    maxPerRequest: 3600,
+    ...IMAGE_LIMITS.images,
+  },
+}
+
+const THINKING_LEVEL_HELIUM_GOOGLE = {
+  off: null,
+  minimal: 'minimal',
+  low: 'low',
+  medium: 'medium',
+  high: 'high',
+  xhigh: 'xhigh',
+  max: null,
+}
+
+export const LATEST_GOOGLE_MODELS = Object.freeze({
+  'chat:gemini-helium': {
+    id: 'gemini-helium',
+    name: 'Gemini Helium',
+    api: 'google-generative-ai',
+    provider: 'google',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    reasoning: true,
+    input: ['text', 'image'],
+    cost: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
+    contextWindow: 1048576,
+    maxTokens: 65536,
+    thinkingLevelMap: THINKING_LEVEL_HELIUM_GOOGLE,
+    inputLimits: GOOGLE_INPUT_LIMITS,
+    type: 'chat',
+  },
 })
 
 /**
@@ -743,19 +780,70 @@ export function patchPiAiGoogleVertexSource(source) {
 }
 
 export function patchPiAiGoogleSharedSource(source) {
-  const text = String(source)
-  if (
+  let text = String(source)
+  let changed = false
+
+  // pi-ai 1.6+ centralizes Gemini version detection in getGeminiMajorVersion();
+  // mapping `gemini-helium` -> 4 covers usesGoogleThinkingLevel, requiresToolCallId,
+  // supportsMultimodalFunctionResponse and supportsGoogleStrictToolSampling together.
+  if (/function\s+getGeminiMajorVersion\s*\(\s*modelId\s*\)/.test(text)) {
+    if (!text.includes(PI_AI_GOOGLE_SHARED_HELIUM_MARKER) && !/function\s+getGeminiMajorVersion[\s\S]*?gemini-helium/.test(text)) {
+      const majorFrom = 'const match = modelId.toLowerCase().match(/gemini(?:-live)?-(\\d+)/);'
+      const majorTo = `const lower = modelId.toLowerCase();\n    if (/(?:^|\\/|-)gemini-helium\\b/.test(lower)) return 4; ${PI_AI_GOOGLE_SHARED_HELIUM_MARKER}\n    const match = lower.match(/gemini(?:-live)?-(\\d+)/);`
+      const patched = replaceOnce(text, majorFrom, majorTo)
+      if (patched !== null) {
+        text = patched
+        changed = true
+      }
+    }
+    return { status: changed ? 'applied' : 'patched', text }
+  }
+
+  const hasMajor4 =
     text.includes(PI_AI_GOOGLE_SHARED_MODELS_MARKER) ||
     text.includes('/gemini-(?:[4-9]|[1-9]\\d)/.test(id)') ||
     /export\s+function\s+usesGoogleThinkingLevel\b[\s\S]*?\(\s*getGeminiMajorVersion\s*\(\s*id\s*\)\s*\?\?\s*0\s*\)\s*>=\s*4/.test(text)
-  ) {
+  if (hasMajor4) {
+    if (text.includes('/gemini-(?:[4-9]|[1-9]\\d)/.test(id)') && !text.includes('gemini-helium')) {
+      const upgraded = replaceOnce(
+        text,
+        '/gemini-(?:[4-9]|[1-9]\\d)/.test(id) ||',
+        '/gemini-(?:[4-9]|[1-9]\\d)/.test(id) ||\n        /(?:^|\\/|-)gemini-helium\\b/.test(id) ||',
+      )
+      if (upgraded !== null) return { status: 'applied', text: upgraded }
+    }
     return { status: 'patched', text }
   }
   const from = '    /gemini-3(?:\\.\\d+)?-(?:pro|flash)/.test(id) ||\n        id === "gemini-flash-latest" ||'
-  const to = `    ${PI_AI_GOOGLE_SHARED_MODELS_MARKER}\n    /gemini-3(?:\\.\\d+)?-(?:pro|flash)/.test(id) ||\n        /gemini-(?:[4-9]|[1-9]\\d)/.test(id) ||\n        id === "gemini-flash-latest" ||`
+  const to = `    ${PI_AI_GOOGLE_SHARED_MODELS_MARKER}\n    /gemini-3(?:\\.\\d+)?-(?:pro|flash)/.test(id) ||\n        /gemini-(?:[4-9]|[1-9]\\d)/.test(id) ||\n        /(?:^|\\/|-)gemini-helium\\b/.test(id) ||\n        id === "gemini-flash-latest" ||`
   const patched = replaceOnce(text, from, to)
   if (patched === null) return { status: 'unmatched', text }
   return { status: 'applied', text: patched }
+}
+
+export function patchPiAiGoogleModelsJson(source) {
+  let parsed
+  try {
+    parsed = JSON.parse(String(source))
+  } catch {
+    return { status: 'unmatched', text: String(source) }
+  }
+  if (!parsed || typeof parsed !== 'object' || !parsed['google-generative-ai'] || typeof parsed['google-generative-ai'] !== 'object') {
+    return { status: 'unmatched', text: String(source) }
+  }
+  const existing = parsed['google-generative-ai']
+  let changed = false
+  const next = { ...existing }
+  for (const [key, model] of Object.entries(LATEST_GOOGLE_MODELS)) {
+    // Only backfill missing entries so newer upstream pi-ai definitions always win.
+    if (!existing[key]) {
+      next[key] = structuredClone(model)
+      changed = true
+    }
+  }
+  if (!changed) return { status: 'patched', text: String(source) }
+  parsed['google-generative-ai'] = next
+  return { status: 'applied', text: JSON.stringify(parsed) }
 }
 
 // Models removed from upstream `@earendil-works/pi-ai` starting at 1.8.0.

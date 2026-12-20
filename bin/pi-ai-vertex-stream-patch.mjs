@@ -3,6 +3,7 @@ import path from 'node:path'
 import {
   discoverVertexProject,
   normalizeVertexProject,
+  patchPiAiGoogleModelsJson,
   patchPiAiGoogleSharedSource,
   patchPiAiGoogleVertexModelsJson,
   patchPiAiGoogleVertexSource,
@@ -34,7 +35,8 @@ export function patchPiAiVertexStream({ sdkDirectory, project }) {
   const vertexFile = path.join(sdkDirectory, 'dist', 'api', 'google-vertex.js')
   const sharedFile = path.join(sdkDirectory, 'dist', 'api', 'google-shared.js')
   const modelsFile = path.join(sdkDirectory, 'dist', 'providers', 'data', 'google-vertex.json')
-  let vertexSource, sharedSource, modelsSource, sdkVersion
+  const googleModelsFile = path.join(sdkDirectory, 'dist', 'providers', 'data', 'google.json')
+  let vertexSource, sharedSource, modelsSource, googleModelsSource = null, sdkVersion
   try {
     const sdkManifest = JSON.parse(readFileSync(path.join(sdkDirectory, 'package.json'), 'utf8'))
     if (sdkManifest.name !== '@earendil-works/pi-ai') return null
@@ -45,9 +47,13 @@ export function patchPiAiVertexStream({ sdkDirectory, project }) {
   } catch {
     return null
   }
+  try {
+    googleModelsSource = readFileSync(googleModelsFile, 'utf8')
+  } catch {}
   const vertexResult = patchPiAiGoogleVertexSource(vertexSource)
   const sharedResult = patchPiAiGoogleSharedSource(sharedSource)
   const modelsResult = patchPiAiGoogleVertexModelsJson(modelsSource, { project, sdkVersion })
+  const googleModelsResult = googleModelsSource === null ? null : patchPiAiGoogleModelsJson(googleModelsSource)
   // The vertex adapter now carries its own thinking-level dispatch, so a shared-helper
   // shape this build does not recognise is no longer a reason to skip the whole patch —
   // that used to leave an older pi-ai sending `thinkingBudget` to Gemini 4.
@@ -67,6 +73,10 @@ export function patchPiAiVertexStream({ sdkDirectory, project }) {
   }
   if (modelsResult.status === 'applied') {
     writeFileSync(modelsFile, modelsResult.text)
+    wrote = true
+  }
+  if (googleModelsResult?.status === 'applied') {
+    writeFileSync(googleModelsFile, googleModelsResult.text)
     wrote = true
   }
   return wrote
