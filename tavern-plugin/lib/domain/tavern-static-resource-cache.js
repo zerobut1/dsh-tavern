@@ -155,10 +155,12 @@ async function quietlyDelete(file) {
 
 export function createTavernStaticResourceCache(options = {}) {
   const rootDir = path.resolve(str(options.rootDir) || '.dsh-tavern-static-assets')
-  const request = options.fetch || globalThis.fetch
+  const customFetch = typeof options.fetch === 'function' ? options.fetch : null
+  const request = customFetch || globalThis.fetch
   const maxEntryBytes = Math.max(1, Number(options.maxEntryBytes) || DEFAULT_MAX_ENTRY_BYTES)
   const maxTotalBytes = Math.max(maxEntryBytes, Number(options.maxTotalBytes) || DEFAULT_MAX_TOTAL_BYTES)
   const verifyHostname = typeof options.verifyHostname === 'function' ? options.verifyHostname : async function () {}
+  const loadUndici = typeof options.loadUndici === 'function' ? options.loadUndici : () => import('undici')
   const inflight = new Map()
 
   function paths(url) {
@@ -206,12 +208,18 @@ export function createTavernStaticResourceCache(options = {}) {
   async function fetchHop(url, timeoutMs = 30000) {
     const pinned = await verifyHostname(url)
     // Cache hits and pages without external styles do not need the download transport.
-    const dispatcher = pinned && new (await import('undici')).Agent({ connect: { lookup(_host, options, callback) {
+    // Pair the pinned Agent with its own undici.fetch: Node 24+ ships a newer built-in
+    // undici whose globalThis.fetch rejects a dispatcher created by undici@6.
+    const undici = pinned ? await loadUndici() : null
+    const dispatcher = undici && new undici.Agent({ connect: { lookup(_host, options, callback) {
       if (options.all) callback(null, pinned)
       else callback(null, pinned[0].address, pinned[0].family)
     } } })
+    const hopFetch = dispatcher && !customFetch && request === globalThis.fetch && typeof undici.fetch === 'function'
+      ? undici.fetch
+      : request
     try {
-      const response = await request(url, {
+      const response = await hopFetch(url, {
         headers: { Accept: '*/*', 'User-Agent': 'dsh-tavern-static-cache' },
         redirect: 'manual',
         signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined,
