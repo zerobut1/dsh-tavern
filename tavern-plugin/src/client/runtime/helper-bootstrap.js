@@ -130,7 +130,7 @@
 				identity: function () {
 					let eventId = activeHostEventId;
 					if (!eventId && stickyHostEventId && Date.now() < stickyHostEventUntil) eventId = stickyHostEventId;
-					return { eventId: eventId, scriptId: currentScript().id, lifecycleRevision: Number(state.lifecycleRevision) || 0 };
+					return { eventId: eventId, scriptId: callingScript().id, lifecycleRevision: Number(state.lifecycleRevision) || 0 };
 				},
 				listen: function (receive) { addEventListener("message", receive); },
 				onContext: async function (result, method) {
@@ -262,7 +262,7 @@
                 } });
                 const stage = { getTavernHelperWorldbook: "worldbook-read", loadTavernWorldInfo: "worldbook-read", updateTavernHelperPrompts: "prompt-write", updateTavernHelperMessages: "message-write", deleteTavernHelperMessages: "message-write", updateTavernHelperVariables: "variable-write" }[method];
                 const pending = transport.request(method, args, requestIdentity);
-                return stage ? initializationTiming.wait(stage, pending, requestIdentity?.scriptId || currentScript().id) : pending;
+                return stage ? initializationTiming.wait(stage, pending, requestIdentity?.scriptId || callingScript().id) : pending;
             };
 			// Persistence receipts belong to the script that issued the write. A
 			// different script's event must not drain this entire shared sandbox.
@@ -383,10 +383,11 @@
 				const buttonName = String(name || "");
 				const fallback = currentScript();
 				if (buttonName && !(fallback && Array.isArray(fallback.buttons) && fallback.buttons.some(function (b) { return b && b.name === buttonName; }))) {
-					const owner = scriptList.find(function (script) {
-						return !script.failed && Array.isArray(script.buttons) && script.buttons.some(function (b) { return b && b.name === buttonName; });
+					const owners = scriptList.filter(function (script) {
+						return !script.failed && script.buttonsEnabled !== false && Array.isArray(script.buttons)
+							&& script.buttons.some(function (b) { return b && b.name === buttonName; });
 					});
-					if (owner) return owner.id;
+					if (owners.length === 1) return owners[0].id;
 				}
 				return fallback.id;
 			}
@@ -436,7 +437,7 @@
                 if (!["message", "chat", "character", "global", "script"].includes(value.type)) throw Object.assign(new Error((globalThis.__dshTavernT ? globalThis.__dshTavernT("helperBootstrap.76471013", { p0: value.type }) : ("尚未支持的变量作用域: " + value.type))), { code: "TAVERN_CAPABILITY_UNSUPPORTED" });
 				if (value.type === "message") {
 					if (value.message_id === undefined || value.message_id === null || value.message_id === "latest") value.message_id = currentId();
-				} else if (value.type === "script" && !value.script_id) value.script_id = currentScript().id;
+				} else if (value.type === "script" && !value.script_id) value.script_id = callingScript().id;
 				return value;
 			}
             const messagesFor = modules.createMessageReader({ context: () => state, currentId, copy, readMessage });
@@ -504,10 +505,10 @@
 				};
 			}
 
-			window.getScriptId = function () { return currentScript().id; };
-			window.getScriptName = function () { return currentScript().name; };
-			window.getScriptInfo = function () { return currentScript().info; };
-			window.replaceScriptInfo = function (value) { currentScript().info = String(value || ""); };
+			window.getScriptId = function () { return callingScript().id; };
+			window.getScriptName = function () { return callingScript().name; };
+			window.getScriptInfo = function () { return callingScript().info; };
+			window.replaceScriptInfo = function (value) { callingScript().info = String(value || ""); };
 			function replaceButtons(script, buttons) {
 				script.buttons = copy(Array.isArray(buttons) ? buttons : []);
 				reportSubscriptions();
@@ -616,7 +617,7 @@
 			// The executor can be inside a callback itself, so it finishes its own
 			// MESSAGE_SENT work inline instead of waiting for another host event.
 			window.createChatMessages = modules.createMessageCreator({context: () => state, copy, request: call,
-				scope: () => currentScript().id,
+				scope: () => callingScript().id,
 				emitSent: officialMvuEnabled ? id => events.emit("MESSAGE_SENT", id) : undefined});
 			window.deleteChatMessages = async function (messageIds) {
 				const ids = Array.isArray(messageIds) ? messageIds.map(Number).filter(Number.isInteger) : [];
@@ -797,6 +798,7 @@
 				resolve();
 			};
 			window.__dshTavernHelperSetCurrentScript = function (scriptId) { if (scriptsById[String(scriptId)]) currentScriptId = String(scriptId); };
+			window.__dshTavernHelperCallingScriptId = function () { return callingScript().id; };
 			// jQuery defers $(fn) until after module evaluation. Capture ownership at
 			// registration, before the loader advances to the next card script.
 			if (window.jQuery && window.jQuery.fn && typeof window.jQuery.fn.ready === "function") {
@@ -891,7 +893,7 @@
 			};
 			window.submitTavernInput = function (text) { return call("submitTavernHelperInput", { text: String(text || "") }); };
             const backgroundModel = modules.installBackgroundModel({ window: window, request: call, context: function () { return state; } });
-			facade = modules.installFacade({ projectMvuSettings: backgroundModel.projectMvuSettings, normalizeMvuSettings: backgroundModel.normalizeMvuSettings, readGlobalRegexes: function () { return regexGroups().global.map(rawRegex); }, installCompatibility: modules.installCompatibility, installContext: modules.installContext, currentScript: currentScript, post: transport.post, createChatData: modules.createChatData, readMessage:readMessage, decorateMessage:decorateHistoryRow,
+			facade = modules.installFacade({ projectMvuSettings: backgroundModel.projectMvuSettings, normalizeMvuSettings: backgroundModel.normalizeMvuSettings, readGlobalRegexes: function () { return regexGroups().global.map(rawRegex); }, installCompatibility: modules.installCompatibility, installContext: modules.installContext, currentScript: callingScript, post: transport.post, createChatData: modules.createChatData, readMessage:readMessage, decorateMessage:decorateHistoryRow,
                 messageEntries: messages => {
                     const api = modules.applyVariableReceipt.indexApi;
                     return api.info(messages) ? api.entries(messages) : Object.entries(messages);
@@ -993,7 +995,8 @@
 			})();
 			const ready = Promise.all([
 				import(new URL("/api/dsh-tavern/vendor/runtime-assets/zod/index.mjs",document.baseURI).href),
-				import(new URL("/api/dsh-tavern/vendor/runtime-assets/yaml/index.mjs",document.baseURI).href)
+				import(new URL("/api/dsh-tavern/vendor/runtime-assets/yaml/index.mjs",document.baseURI).href),
+                metadata.previewOpeningId ? call("getTavernHelperContext", { openingId: metadata.previewOpeningId }) : null
 			]).then(function (modules) { window.z = modules[0]; window.YAML = modules[1]; return true; });
 			window.__dshTavernHelperReady = ready;
 			void ready.catch(function (error) {

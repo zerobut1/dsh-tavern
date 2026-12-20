@@ -510,34 +510,70 @@
 			}
 			options.plugin?.prepare?.(parts);
 			let markdownOrdinal = 0, htmlOrdinal = 0;
-			return parts.map(function (part, index) {
+			const scripted = Boolean(options.scriptLayer && !options.streaming);
+			function renderMarkdownPart(part, index, partKey) {
+				const renderMarkdown = function (text, key, offset = 0) { return h(bubblePublicationType(), { key: key, sessionId: options.sessionId, voiceScope: String(options.turn) + ":" + index + (offset ? ":plugin:" + key : ""), stageSource: options.forkStageSource, stageParaBase: parts.slice(0, index).reduce((n, item) => n + (item.kind === "markdown" ? galParagraphCount(item.text) : 0), 0), stageParaOffset: pluginTextPosition(part.text, offset), interrupted: options.interrupted, voiceAuto: options.voiceAuto, text: text, streaming: options.streaming, labels: tavernMarkdownLabels(options.codeLabels), codeLabels: options.codeLabels, fileMentions: options.mentions }); };
+				return options.plugin ? options.plugin.render(String(part.text || ""), index, renderMarkdown, scripted) : renderMarkdown(String(part.text || ""), options.scriptLayer ? index : partKey);
+			}
+			const rendered = [];
+			let run = [];
+			function flushRun() {
+				if (!run.length) return;
+				const items = run;
+				run = [];
+				const hasMarkdown = items.some(function (item) { return item.kind === "markdown"; });
+				if (options.scriptLayer && hasMarkdown) {
+					const signature = items.map(function (item) {
+						return item.kind === "markdown" ? "m:" + item.text : "h:" + item.content;
+					}).join("\0");
+					const children = items.map(function (item) {
+						return item.kind === "markdown"
+							? h(React.Fragment, { key: item.partKey }, renderMarkdownPart(item.part, item.index, item.partKey))
+							: h(TavernInlineFragment, { key: item.partKey, content: item.content, grouped: true });
+					});
+					// 流式期间先保留同结构外壳、不挂载脚本层，结束时就地激活，避免整棵正文树卸载重挂载闪烁。
+					rendered.push(h(TavernScriptLayerPart, { key: items[0].partKey, layer: options.scriptLayer, active: scripted, partIndex: items[0].index, text: signature }, children));
+					return;
+				}
+				items.forEach(function (item) {
+					if (item.kind === "markdown") {
+						const markdown = renderMarkdownPart(item.part, item.index, item.partKey);
+						rendered.push(options.plugin ? h(React.Fragment, { key: item.partKey }, markdown) : markdown);
+					} else rendered.push(h(TavernInlineFragment, { key: item.partKey, content: item.content, scriptLayer: scripted ? options.scriptLayer : null }));
+				});
+			}
+			parts.forEach(function (part, index) {
 				if (part.kind === "markdown") {
 					const partKey = "markdown:" + String(markdownOrdinal++);
-					const renderMarkdown = function (text, key, offset = 0) { return h(bubblePublicationType(), { key: key, sessionId: options.sessionId, voiceScope: String(options.turn) + ":" + index + (offset ? ":plugin:" + key : ""), stageSource: options.forkStageSource, stageParaBase: parts.slice(0, index).reduce((n, part) => n + (part.kind === "markdown" ? galParagraphCount(part.text) : 0), 0), stageParaOffset: pluginTextPosition(part.text, offset), interrupted: options.interrupted, voiceAuto: options.voiceAuto, text: text, streaming: options.streaming, labels: tavernMarkdownLabels(options.codeLabels), codeLabels: options.codeLabels, fileMentions: options.mentions }); };
-					const scripted = Boolean(options.scriptLayer && !options.streaming);
-					const markdown = options.plugin ? options.plugin.render(String(part.text || ""), index, renderMarkdown, scripted) : renderMarkdown(String(part.text || ""), options.scriptLayer ? index : partKey);
-					if (options.scriptLayer) {
-						// 流式期间先保留同结构外壳、不挂载脚本层，结束时就地激活，避免整棵正文树卸载重挂载闪烁。
-						return h(TavernScriptLayerPart, { key: partKey, layer: options.scriptLayer, active: scripted, partIndex: index, text: String(part.text || "") }, markdown);
-					}
-					return options.plugin ? h(React.Fragment, { key: partKey }, markdown) : markdown;
+					run.push({ kind: "markdown", index: index, partKey: partKey, part: part, text: String(part.text || "") });
+					return;
 				}
 				const htmlKey = "html:" + String(htmlOrdinal++);
 				// Rounds past the render depth keep their prose; the card's HTML waits for one click.
 				if (typeof options.deferHtml === "function") {
-					if (parts.findIndex(function (item) { return item.kind === "html"; }) !== index) return null;
-					return h("button", { key: htmlKey, type: "button", className: "dsh-tavern-btn dsh-tavern-render-round", title: (globalThis.__dshTavernT?.("messageFrame.e96c7d7b") ?? "只有最近 3 轮渲染卡片界面，更早的轮次只显示文字；点击后渲染本轮"), onClick: options.deferHtml }, (globalThis.__dshTavernT?.("messageFrame.d754aaf2") ?? "渲染此轮"));
+					flushRun();
+					if (parts.findIndex(function (item) { return item.kind === "html"; }) !== index) return;
+					rendered.push(h("button", { key: htmlKey, type: "button", className: "dsh-tavern-btn dsh-tavern-render-round", title: (globalThis.__dshTavernT?.("messageFrame.e96c7d7b") ?? "只有最近 3 轮渲染卡片界面，更早的轮次只显示文字；点击后渲染本轮"), onClick: options.deferHtml }, (globalThis.__dshTavernT?.("messageFrame.d754aaf2") ?? "渲染此轮")));
+					return;
 				}
 				// Plugin markers inside card HTML cannot be split out; show them after that part.
 				const pluginHtml = options.plugin && !options.openingPreview ? options.plugin.renderHtmlMarkers(String(part.content !== undefined ? part.content : part.html || "")) : null;
 				const content = pluginHtml ? pluginHtml.html : String(part.content !== undefined ? part.content : part.html || "");
 				const onReady = typeof options.onFrameReady === "function" ? function () { options.onFrameReady(htmlKey, index); } : undefined;
+				const isInline = options.trustedCardMode !== false && !options.openingPreview && parseTavernInlineFragment(content, window.document);
+				if (isInline && !(pluginHtml && pluginHtml.after)) {
+					run.push({ kind: "inline", index: index, partKey: htmlKey, content: content });
+					return;
+				}
+				flushRun();
 				// Keep the original frame identity when markers are moved after its HTML.
-				const html = options.trustedCardMode !== false && !options.openingPreview && parseTavernInlineFragment(content, window.document)
-					? h(TavernInlineFragment, { key: htmlKey, content: content })
+				const html = isInline
+					? h(TavernInlineFragment, { key: htmlKey, content: content, scriptLayer: scripted ? options.scriptLayer : null })
 					: h(TavernMessageFrame, { key: htmlKey, content: content, sessionId: options.sessionId, turn: options.turn, partIndex: index, frameOwner: options.frameOwner, frameSizing: options.frameSizing, helperContext: options.helperContext, helperContextReader: options.helperContextReader, openingPreview: options.openingPreview, onSelectOpening: options.onSelectOpening, onSubmitOpening: options.onSubmitOpening, trustedCardMode: options.trustedCardMode, eager: options.eagerFrame, executeSlash: options.executeSlash, onReady: onReady });
-				return pluginHtml && pluginHtml.after ? h(React.Fragment, { key: htmlKey }, html, pluginHtml.after) : html;
+				rendered.push(pluginHtml && pluginHtml.after ? h(React.Fragment, { key: htmlKey }, html, pluginHtml.after) : html);
 			});
+			flushRun();
+			return rendered;
 		}
 
 		function TavernScriptLayerMedia(props) {

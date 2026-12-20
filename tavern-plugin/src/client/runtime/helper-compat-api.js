@@ -201,9 +201,16 @@ function installTavernHelperCompatibilityApi({ window: w, context, request, inst
         if (current) return current;
         const selected = name || "Chat " + uuid();
         if (isLocalWorldbook(selected) && hasHostWorldbookBridge()) {
-            const res = await request("createTavernHelperWorldbook", { name: selected, entries: copy(library().books[selected]) });
+            const res = await request("createTavernHelperWorldbook", { name: selected, entries: copy(library().books[selected]), bindToCard: false });
             if (!res?.created) throw new Error("本地世界书未能保存到宿主");
             library().hostBooks[selected] = true;
+            save();
+        } else if (hasHostWorldbookBridge() && !w.getWorldbookNames().includes(bookKey(selected))) {
+            const key = bookKey(selected);
+            const res = await request("createTavernHelperWorldbook", { name: key, entries: [], bindToCard: false });
+            if (res?.stale) throw new Error("聊天已变化，世界书未创建");
+            if (!res?.created && !res?.existed) throw new Error("世界书未创建");
+            library().hostBooks[key] = true;
             save();
         } else await w.createWorldbook(selected);
         await w.rebindChatWorldbook("current", selected);
@@ -299,6 +306,10 @@ function installTavernHelperCompatibilityApi({ window: w, context, request, inst
         if (isNativeBook(name) && nativeLegacy.createLorebookEntries) return nativeLegacy.createLorebookEntries(name, entries);
         const result = await w.createWorldbookEntries(name, list(entries).map(e => modern(e)));
         return { entries: result.worldbook.map(legacy), new_uids: result.new_entries.map(e => e.uid) };
+    }, 'hybrid', true);
+    expose('createLorebookEntry', async (name, entry = {}) => {
+        const result = await w.createLorebookEntries(name, [entry]);
+        return result?.new_uids?.[0] ?? null;
     }, 'hybrid', true);
     expose('deleteLorebookEntries', async (name, uids) => {
         if (isNativeBook(name) && nativeLegacy.deleteLorebookEntries) return nativeLegacy.deleteLorebookEntries(name, uids);
